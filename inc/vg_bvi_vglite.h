@@ -11,10 +11,10 @@
  * (in VGLite internal format).
  *
  * @author MicroEJ Developer Team
- * @version 10.0.3
+ * @version 10.1.0
  */
 
-#if !defined VG_BVI_VGLITE_H
+#ifndef VG_BVI_VGLITE_H
 #define VG_BVI_VGLITE_H
 
 #if defined __cplusplus
@@ -112,4 +112,4 @@ jint VG_BVI_VGLITE_add_draw_image(void *target, const MICROVG_Image *image, cons
 #ifdef __cplusplus
 }
 #endif
-#endif // !defined VG_BVI_VGLITE_H
+#endif // VG_BVI_VGLITE_H

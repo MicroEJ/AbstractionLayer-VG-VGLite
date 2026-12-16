@@ -9,7 +9,7 @@
  * @file
  * @brief Definition of vg_vglite_helper.h functions.
  * @author MicroEJ Developer Team
- * @version 10.0.3
+ * @version 10.1.0
  */
 
 // -----------------------------------------------------------------------------
@@ -25,6 +25,16 @@
 #include "vg_vglite_helper.h"
 
 // -----------------------------------------------------------------------------
+// Macros and Defines
+// -----------------------------------------------------------------------------
+
+/*
+ * @brief The maximum number of stops of a VGLite gradient. The name of this limit differs between VGLite versions:
+ * adapt it here.
+ */
+#define MAX_GRADIENT_STOPS VLC_MAX_GRAD
+
+// -----------------------------------------------------------------------------
 // vg_vglite_helper.h functions
 // -----------------------------------------------------------------------------
 
@@ -32,10 +42,11 @@
 vg_lite_error_t VG_VGLITE_HELPER_to_vg_lite_gradient(vg_lite_linear_gradient_t *gradient, const jint *gradientData,
                                                      const jfloat *matrix, const jfloat *globalMatrix,
                                                      jint globalAlpha) {
+	// cppcheck-suppress [misra-c2012-11.3,misra-c2012-11.8] a gradient starts with its header, VGLite takes no const
 	MICROVG_GRADIENT_HEADER_t *header = (MICROVG_GRADIENT_HEADER_t *)gradientData;
 	jint count = header->count;
 	vg_lite_error_t ret;
-	if (count <= VLC_MAX_GRAD) {
+	if (count <= MAX_GRADIENT_STOPS) {
 		(void)memset(gradient, 0, sizeof(vg_lite_linear_gradient_t));
 
 		// calculate gradient's matrix (scale must be done after the rotate, otherwise the rotation is eccentric (or put
@@ -48,10 +59,12 @@ vg_lite_error_t VG_VGLITE_HELPER_to_vg_lite_gradient(vg_lite_linear_gradient_t *
 		LLVG_MATRIX_IMPL_scale(mapped_gradient_matrix, header->length / (float)VGLITE_GRADIENT_SIZE, 1);
 
 		// update vg lite colors
-		uint32_t *colors_addr = &(((uint32_t *)header)[header->colors_offset]);
+		// cppcheck-suppress [misra-c2012-11.3] the colors of a gradient follow its header as 32-bit words
+		const uint32_t *colors_addr = &(((const uint32_t *)header)[header->colors_offset]);
+		// cppcheck-suppress [misra-c2012-11.3] the positions of a gradient follow its header as 32-bit words
 		uint32_t *positions_addr = &(((uint32_t *)header)[header->positions_offset]);
 		// cppcheck-suppress [misra-c2012-18.8] the size is a define
-		uint32_t colors_temp[VLC_MAX_GRAD];
+		uint32_t colors_temp[MAX_GRADIENT_STOPS];
 		if (0xff != globalAlpha) {
 			for (int i = 0; i < count; i++) {
 				colors_temp[i] = VG_HELPER_apply_alpha(*colors_addr, globalAlpha);

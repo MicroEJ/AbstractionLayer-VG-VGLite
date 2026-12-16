@@ -3,6 +3,8 @@
  *
  * Copyright 2023-2026 MicroEJ Corp.
  * Use of this source code is governed by a BSD-style license that can be found with this software.
+ *
+ * Build: 7E4D1F7C
  */
 
 /**
@@ -17,10 +19,14 @@
  * drawing function is specified by vg_drawing_bvi.c to target BufferedVectorImage buffer.
  *
  * @author MicroEJ Developer Team
- * @version 10.0.3
+ * @version 10.1.0
  * @see vg_drawing_vglite.c
  * @see ui_drawing_bvi.c
  */
+
+// MISRA C:2012 rule 8.6 deviation: this file overrides weak default implementations of another Abstraction Layer
+// with strong definitions. The linker keeps the strong definition, and it refuses two strong definitions.
+// cppcheck-suppress-file [misra-c2012-8.6] strong override of a weak default implementation
 
 #include "vg_configuration.h"
 #if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
@@ -35,6 +41,16 @@
 #include "vg_drawing_vglite.h"
 #include "vg_helper.h"
 #include "vg_vglite_helper.h"
+#include "ui_color.h"
+
+// -----------------------------------------------------------------------------
+// Defines
+// -----------------------------------------------------------------------------
+
+/*
+ * @brief Mask of the red, green and blue components of a VGLite color.
+ */
+#define VGLITE_COLOR_RGB_MASK (0x00FFFFFFu)
 
 // -----------------------------------------------------------------------------
 // Private globals
@@ -50,32 +66,43 @@ static void *target;
 // -----------------------------------------------------------------------------
 
 // VG_FREETYPE_draw_glyph_t
+// cppcheck-suppress-begin [constParameterCallback] the signature is the one of VG_FREETYPE_draw_glyph_t
 static jint _add_glyph_color(VG_PATH_HEADER_t *path, jfloat *matrix, uint32_t color, bool fill_rule_even_odd,
                              void *user_data) {
-	MICROVG_VGLITE_draw_glyph_data_t *data = (MICROVG_VGLITE_draw_glyph_data_t *)user_data;
+	// cppcheck-suppress-end [constParameterCallback]
+	// cppcheck-suppress [misra-c2012-11.5] the glyph renderer gives back the data of the drawer
+	const MICROVG_VGLITE_draw_glyph_data_t *data = (const MICROVG_VGLITE_draw_glyph_data_t *)user_data;
+	// cppcheck-suppress-begin [misra-c2012-11.3] a MicroVG matrix has the layout of a VGLite matrix
 	return VG_BVI_VGLITE_add_draw_path(target, VG_DRAWING_VGLITE_to_vglite_path(path),
 	                                   fill_rule_even_odd ? VG_LITE_FILL_EVEN_ODD : VG_LITE_FILL_NON_ZERO,
-	                                   (vg_lite_matrix_t *)matrix, data->blend, (vg_lite_color_t)color);
+	                                   (const vg_lite_matrix_t *)matrix, data->blend, (vg_lite_color_t)color);
+	// cppcheck-suppress-end [misra-c2012-11.3]
 }
 
 // VG_FREETYPE_draw_glyph_t
+// cppcheck-suppress-begin [constParameterCallback] the signature is the one of VG_FREETYPE_draw_glyph_t
 static jint _add_glyph_gradient(VG_PATH_HEADER_t *path, jfloat *matrix, uint32_t color, bool fill_rule_even_odd,
                                 void *user_data) {
+	// cppcheck-suppress-end [constParameterCallback]
 	(void)color;
-	MICROVG_VGLITE_draw_glyph_data_t *data = (MICROVG_VGLITE_draw_glyph_data_t *)user_data;
+	// cppcheck-suppress [misra-c2012-11.5] the glyph renderer gives back the data of the drawer
+	const MICROVG_VGLITE_draw_glyph_data_t *data = (const MICROVG_VGLITE_draw_glyph_data_t *)user_data;
+	// cppcheck-suppress-begin [misra-c2012-11.3] a MicroVG matrix has the layout of a VGLite matrix
 	return VG_BVI_VGLITE_add_draw_gradient(target, VG_DRAWING_VGLITE_to_vglite_path(path),
 	                                       fill_rule_even_odd ? VG_LITE_FILL_EVEN_ODD : VG_LITE_FILL_NON_ZERO,
-	                                       (vg_lite_matrix_t *)matrix, data->gradient, data->blend);
+	                                       (const vg_lite_matrix_t *)matrix, data->gradient, data->blend);
+	// cppcheck-suppress-end [misra-c2012-11.3]
 }
 
-static DRAWING_Status _draw_string_on_circle(MICROUI_GraphicsContext *gc, const jchar *text, jint length,
-                                             jint faceHandle, jfloat size, const jfloat *matrix, jint alpha, jint blend,
-                                             jfloat letterSpacing, jfloat radius, jint direction) {
+static DRAWING_Status _bvi_draw_string_on_circle(MICROUI_GraphicsContext *gc, const jchar *text, jint length,
+                                                 jint faceHandle, jfloat size, const jfloat *matrix, jint alpha,
+                                                 jint blend,
+                                                 jfloat letterSpacing, jfloat radius, jint direction) {
 	if (UI_VGLITE_enable_vg_lite_scissor(gc)) {
 		// prepare color
 		vg_lite_blend_t vglite_blend = VG_VGLITE_HELPER_get_blend(blend);
-		vg_lite_color_t vglite_color = (vg_lite_color_t)((gc->foreground_color & 0x00FFFFFF) +
-		                                                 (int)(((unsigned int)alpha) << 24));
+		vg_lite_color_t vglite_color = ((uint32_t)gc->foreground_color & VGLITE_COLOR_RGB_MASK)
+		                               + ((uint32_t)alpha << COLOR_ARGB8888_ALPHA_OFFSET);
 
 		// prepare draw_glyph's data
 		MICROVG_VGLITE_draw_glyph_data_t data;
@@ -92,10 +119,12 @@ static DRAWING_Status _draw_string_on_circle(MICROUI_GraphicsContext *gc, const 
 	return DRAWING_DONE;
 }
 
-static DRAWING_Status _draw_string_on_circle_gradient(MICROUI_GraphicsContext *gc, const jchar *text, jint length,
-                                                      jint faceHandle, jfloat size, const jfloat *matrix, jint alpha,
-                                                      jint blend, jfloat letterSpacing, jfloat radius, jint direction,
-                                                      const jint *gradientData, const jfloat *gradientMatrix) {
+static DRAWING_Status _bvi_draw_string_on_circle_gradient(MICROUI_GraphicsContext *gc, const jchar *text, jint length,
+                                                          jint faceHandle, jfloat size, const jfloat *matrix,
+                                                          jint alpha,
+                                                          jint blend, jfloat letterSpacing, jfloat radius,
+                                                          jint direction,
+                                                          const jint *gradientData, const jfloat *gradientMatrix) {
 	DRAWING_Status ret = DRAWING_DONE;
 
 	if (UI_VGLITE_enable_vg_lite_scissor(gc)) {
@@ -138,13 +167,16 @@ DRAWING_Status VG_DRAWING_BVI_drawPath(MICROUI_GraphicsContext *gc, const jbyte 
                                        jint fillRule, jint blend, jint color) {
 	if (UI_VGLITE_enable_vg_lite_scissor(gc)) {
 		// prepare path
+		// cppcheck-suppress [misra-c2012-11.3,misra-c2012-11.8] a path starts with its header, VGLite takes no const
 		const vg_lite_path_t *vglite_path = VG_DRAWING_VGLITE_to_vglite_path((VG_PATH_HEADER_t *)pathData);
 		vg_lite_blend_t vglite_blend = VG_VGLITE_HELPER_get_blend(blend);
 		vg_lite_fill_t vglite_fill = VG_VGLITE_HELPER_get_fill_rule(fillRule);
 
 		// add operation
-		jint ret = VG_BVI_VGLITE_add_draw_path(MAP_BVI_ON_GC(gc), vglite_path, vglite_fill, (vg_lite_matrix_t *)matrix,
-		                                       vglite_blend, (vg_lite_color_t)color);
+		// cppcheck-suppress-begin [misra-c2012-11.3] a MicroVG matrix has the layout of a VGLite matrix
+		jint ret = VG_BVI_VGLITE_add_draw_path(MAP_BVI_ON_GC(gc), vglite_path, vglite_fill,
+		                                       (const vg_lite_matrix_t *)matrix, vglite_blend, (vg_lite_color_t)color);
+		// cppcheck-suppress-end [misra-c2012-11.3]
 		VG_VGLITE_HELPER_handle_error(gc, ret);
 	}
 	// else no error: the drawing is just "not performed"
@@ -158,6 +190,7 @@ DRAWING_Status VG_DRAWING_BVI_drawGradient(MICROUI_GraphicsContext *gc, const jb
                                            const jfloat *gradientMatrix) {
 	if (UI_VGLITE_enable_vg_lite_scissor(gc)) {
 		// prepare path
+		// cppcheck-suppress [misra-c2012-11.3,misra-c2012-11.8] a path starts with its header, VGLite takes no const
 		const vg_lite_path_t *vglite_path = VG_DRAWING_VGLITE_to_vglite_path((VG_PATH_HEADER_t *)pathData);
 		vg_lite_blend_t vglite_blend = VG_VGLITE_HELPER_get_blend(blend);
 		vg_lite_fill_t vglite_fill = VG_VGLITE_HELPER_get_fill_rule(fillRule);
@@ -169,14 +202,17 @@ DRAWING_Status VG_DRAWING_BVI_drawGradient(MICROUI_GraphicsContext *gc, const jb
 
 		if (VG_LITE_SUCCESS == vglite_error) {
 			// add operation
+			// cppcheck-suppress-begin [misra-c2012-11.3] a MicroVG matrix has the layout of a VGLite matrix
 			jint ret = VG_BVI_VGLITE_add_draw_gradient(MAP_BVI_ON_GC(gc), vglite_path, vglite_fill,
-			                                           (vg_lite_matrix_t *)matrix, &vglite_gradient, vglite_blend);
+			                                           (const vg_lite_matrix_t *)matrix, &vglite_gradient,
+			                                           vglite_blend);
+			// cppcheck-suppress-end [misra-c2012-11.3]
 			VG_VGLITE_HELPER_handle_error(gc, ret);
 
 			// post operation
 			VG_DRAWING_VGLITE_clear_gradient(&vglite_gradient);
 		} else {
-			UI_VGLITE_report_vglite_error(gc, vglite_error);
+			(void)UI_VGLITE_report_vglite_error(gc, vglite_error);
 		}
 	}
 	// else no error: the drawing is just "not performed"
@@ -187,23 +223,24 @@ DRAWING_Status VG_DRAWING_BVI_drawGradient(MICROUI_GraphicsContext *gc, const jb
 DRAWING_Status VG_DRAWING_BVI_drawString(MICROUI_GraphicsContext *gc, const jchar *text, jint length, jint faceHandle,
                                          jfloat size, const jfloat *matrix, jint alpha, jint blend,
                                          jfloat letterSpacing) {
-	return _draw_string_on_circle(gc, text, length, faceHandle, size, matrix, alpha, blend, letterSpacing, (jfloat)0,
-	                              (jint)0);
+	return _bvi_draw_string_on_circle(gc, text, length, faceHandle, size, matrix, alpha, blend, letterSpacing,
+	                                  (jfloat)0,
+	                                  (jint)0);
 }
 
 DRAWING_Status VG_DRAWING_BVI_drawStringGradient(MICROUI_GraphicsContext *gc, const jchar *text, jint length,
                                                  jint faceHandle, jfloat size, const jfloat *matrix, jint alpha,
                                                  jint blend, jfloat letterSpacing, const jint *gradientData,
                                                  const jfloat *gradientMatrix) {
-	return _draw_string_on_circle_gradient(gc, text, length, faceHandle, size, matrix, alpha, blend, letterSpacing,
-	                                       (jfloat)0, (jint)0, gradientData, gradientMatrix);
+	return _bvi_draw_string_on_circle_gradient(gc, text, length, faceHandle, size, matrix, alpha, blend, letterSpacing,
+	                                           (jfloat)0, (jint)0, gradientData, gradientMatrix);
 }
 
 DRAWING_Status VG_DRAWING_BVI_drawStringOnCircle(MICROUI_GraphicsContext *gc, const jchar *text, jint length,
                                                  jint faceHandle, jfloat size, const jfloat *matrix, jint alpha,
                                                  jint blend, jfloat letterSpacing, jfloat radius, jint direction) {
-	return _draw_string_on_circle(gc, text, length, faceHandle, size, matrix, alpha, blend, letterSpacing, radius,
-	                              direction);
+	return _bvi_draw_string_on_circle(gc, text, length, faceHandle, size, matrix, alpha, blend, letterSpacing, radius,
+	                                  direction);
 }
 
 DRAWING_Status VG_DRAWING_BVI_drawStringOnCircleGradient(MICROUI_GraphicsContext *gc, const jchar *text, jint length,
@@ -211,8 +248,8 @@ DRAWING_Status VG_DRAWING_BVI_drawStringOnCircleGradient(MICROUI_GraphicsContext
                                                          jint blend, jfloat letterSpacing, jfloat radius,
                                                          jint direction, const jint *gradientData,
                                                          const jfloat *gradientMatrix) {
-	return _draw_string_on_circle_gradient(gc, text, length, faceHandle, size, matrix, alpha, blend, letterSpacing,
-	                                       radius, direction, gradientData, gradientMatrix);
+	return _bvi_draw_string_on_circle_gradient(gc, text, length, faceHandle, size, matrix, alpha, blend, letterSpacing,
+	                                           radius, direction, gradientData, gradientMatrix);
 }
 
 DRAWING_Status VG_DRAWING_BVI_drawImage(MICROUI_GraphicsContext *gc, const void *image, const jfloat *matrix,

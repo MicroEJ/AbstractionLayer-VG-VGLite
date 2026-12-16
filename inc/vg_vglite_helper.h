@@ -5,7 +5,7 @@
  * Use of this source code is governed by a BSD-style license that can be found with this software.
  */
 
-#if !defined VG_VGLITE_HELPER_H
+#ifndef VG_VGLITE_HELPER_H
 #define VG_VGLITE_HELPER_H
 
 /**
@@ -13,7 +13,7 @@
  * @brief MicroVG library low level API. Provides helper defines and functions to
  * manipulates the VGLite objects.
  * @author MicroEJ Developer Team
- * @version 10.0.3
+ * @version 10.1.0
  */
 
 #if defined __cplusplus
@@ -23,6 +23,8 @@ extern "C" {
 // -----------------------------------------------------------------------------
 // Includes
 // -----------------------------------------------------------------------------
+
+#include <assert.h>
 
 #include <LLVG_GRADIENT_impl.h>
 #include <LLUI_DISPLAY.h>
@@ -40,9 +42,19 @@ extern "C" {
  * @return the drawing status that should be return by the calling drawing function.
  */
 static inline DRAWING_Status VG_VGLITE_HELPER_report_error(MICROUI_GraphicsContext *gc, jint error) {
-	LLUI_DISPLAY_reportError(gc, DRAWING_LOG_LIBRARY_INCIDENT | ((LLVG_OUT_OF_MEMORY ==
-	                                                              error) ? DRAWING_LOG_OUT_OF_MEMORY : 0));
+	LLUI_DISPLAY_reportError(gc, (jint)DRAWING_LOG_LIBRARY_INCIDENT |
+	                         ((LLVG_OUT_OF_MEMORY == error) ? (jint)DRAWING_LOG_OUT_OF_MEMORY : 0));
 	return DRAWING_DONE;
+}
+
+/**
+ * @brief Asserts that a VGLite function has succeeded.
+ *
+ * @param[in] error: the VGLite error code returned by the function.
+ */
+static inline void VG_VGLITE_HELPER_assert_success(vg_lite_error_t error) {
+	assert(VG_LITE_SUCCESS == error);
+	(void)error;
 }
 
 /**
@@ -66,12 +78,12 @@ static inline void VG_VGLITE_HELPER_handle_error(MICROUI_GraphicsContext *gc, ji
 /**
  * @brief The vglite matrix can be mapped on a float array
  */
-#define MAP_VGLITE_MATRIX(h) ((float *)(((vg_lite_matrix_t *)(h))->m))
+#define MAP_VGLITE_MATRIX(h) (&((h)->m[0][0]))
 
 /**
  * @brief The vglite gradient matrix can be mapped on a float array
  */
-#define MAP_VGLITE_GRADIENT_MATRIX(h) MAP_VGLITE_MATRIX(&(((vg_lite_linear_gradient_t *)(h))->matrix))
+#define MAP_VGLITE_GRADIENT_MATRIX(h) MAP_VGLITE_MATRIX(&((h)->matrix))
 
 /**
  * @brief Constant used to map the MicroVG gradient range (0.0 to 1.0) to the VGLite gradient range (0.0 to 255.0).
@@ -187,4 +199,4 @@ vg_lite_error_t VG_VGLITE_HELPER_to_vg_lite_gradient(vg_lite_linear_gradient_t *
 }
 #endif
 
-#endif // !defined VG_VGLITE_HELPER_H
+#endif // VG_VGLITE_HELPER_H

@@ -12,13 +12,19 @@
  * @brief MicroEJ MicroVG library low level API: image management. This file draws an
  * image and can fill a BufferedVectorImage.
  * @author MicroEJ Developer Team
- * @version 10.0.3
+ * @version 10.1.0
  */
+
+// MISRA C:2012 rule 21.6 deviation: the logger of the VEE Port Essentials prints through VEEPORT_PRINTF, which is
+// printf unless the BSP sets it.
+// cppcheck-suppress-file [misra-c2012-21.6] logger of the VEE Port Essentials
 
 // -----------------------------------------------------------------------------
 // Includes
 // -----------------------------------------------------------------------------
 
+#include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 #include <math.h>
 #include <assert.h>
@@ -26,41 +32,34 @@
 #include <sni.h>
 #include <LLUI_DISPLAY_impl.h>
 #include <LLVG_MATRIX_impl.h>
+#include <LLVG_IMAGE_impl.h>
 
 #include "vg_configuration.h"
+#include "vg_vglite_log.h"
 #include "ui_color.h"
 #include "vg_helper.h"
 #include "vg_drawing_vglite.h"
 #include "ui_util.h"
 #include "vg_vglite_helper.h"
 #include "vg_bvi_vglite.h"
+#include "ui_vglite.h"
 
 #include "vg_lite.h"
 #include "vg_lite_kernel.h"
 
 #include "mej_math.h"
 
-VG_LOG_DECLARE_MODULE()
+// cppcheck-suppress-begin [misra-c2012-5.9,misra-c2012-8.9] the logger of the VEE Port Essentials declares its
+// module in each file
+VG_VGLITE_LOG_DECLARE_MODULE()
+// cppcheck-suppress-end [misra-c2012-5.9,misra-c2012-8.9]
 
 // -----------------------------------------------------------------------------
 // Macros and Defines
 // -----------------------------------------------------------------------------
 
-/*
- * @brief Enables loading of vector image files from an external resource system.
- *
- * If this feature is enabled, when an image file is not available in the application classpath, the implementation
- * tries to load it from an external resource system.
- * If this feature is disabled, only the resources compiled with the application are used.
- *
- * This feature will be enabled if the Platform embeds the module "External Resource" and the BSP implements the
- * functions declared in "LLEXT_RES_impl.h".
- */
-#ifndef VG_FEATURE_RAW_EXTERNAL
-#define VG_FEATURE_RAW_EXTERNAL __has_include("LLEXT_RES_impl.h")
-#if VG_FEATURE_RAW_EXTERNAL
-#include "LLEXT_RES_impl.h"
-#endif
+#if defined VG_FEATURE_RAW_EXTERNAL
+#error "VG_FEATURE_RAW_EXTERNAL is replaced by VG_FEATURE_EXTERNAL_RESOURCES (see the VG Pack migration guide)"
 #endif
 
 /*
@@ -91,7 +90,9 @@ static inline void * MALLOC(size_t size) {
 #define GAMMA_VALUE 2.2f
 
 #define COLOR_MATRIX_WIDTH (5u)
+// cppcheck-suppress [misra-c2012-2.5] a configuration without BufferedVectorImage never reads this size
 #define COLOR_MATRIX_HEIGHT (4u)
+// cppcheck-suppress [misra-c2012-2.5] a configuration without BufferedVectorImage never reads this size
 #define COLOR_MATRIX_SIZE ((COLOR_MATRIX_WIDTH)*(COLOR_MATRIX_HEIGHT))
 #define RED_OFFSET (0u)
 #define GREEN_OFFSET (1u)
@@ -104,18 +105,9 @@ static inline void * MALLOC(size_t size) {
 #define ALPHA_LINE (COLOR_MATRIX_WIDTH * ALPHA_OFFSET)
 
 /*
- * @brief Copy the gradient content but not the image that renders the gradient
- *
- *  /!\ the VGLite gradient is constitued of the gradient header (colors and positions) and a VGLite image.
- *  A VGLite image is a header + a pixel buffer. This image is made at runtime by VGLite library according
- *  to the gradient data. The RAW format only embbeds the gradient header, not the "image" part to win some
- *  footprint. By consequence the gradient data to copy from ROM to RAM is:
- *  sizeof(gradient) == sizeof(vg_gradient) - sizeof(vg_lite_buffer_t)
+ * @brief The maximum number of stops of a gradient of a vector image.
  */
-#ifndef GRADIENT_COPY_SIZE
-#define GRADIENT_COPY_SIZE (sizeof(vg_gradient) - sizeof(vg_lite_buffer_t))
-#endif
-#define GRADIENT_CMP_SIZE (GRADIENT_COPY_SIZE - sizeof(vg_transformation_matrix))
+#define VG_GRADIENT_MAX_STOPS (16u)
 
 #define MAP_NATIVE_MATRIX MAP_VGLITE_MATRIX
 
@@ -123,24 +115,38 @@ static inline void * MALLOC(size_t size) {
 // Java library constants (static final)
 // -----------------------------------------------------------------------------
 
-#define RAW_OFFSET_F32_WIDTH (0u)
-#define RAW_OFFSET_F32_HEIGHT (1u)
-#define RAW_OFFSET_U32_DURATION (2u)
-#define RAW_OFFSET_U32_FLAGS (3u)
-
 #define FLAG_TYPE_DIRECT ((uint8_t)(0x00))  // (00)b
 #define FLAG_TYPE_HEAP ((uint8_t)(0x01))  // (01)b
+// cppcheck-suppress [misra-c2012-2.5] a configuration without BufferedVectorImage never reads this flag
 #define FLAG_TYPE_BUFFERED ((uint8_t)(0x02))  // (10)b
 #define FLAG_TYPE_BUILDER ((uint8_t)(0x03))  // (11)b
 #define FLAG_TYPE_MASK ((uint8_t)(0x03))  // (11)b
 #define FLAG_OVERLAP_PATH ((uint8_t)(0x04))
+
+// An animation stores its elapsed time as two halves of 32 bits.
+// cppcheck-suppress [misra-c2012-2.5] a configuration without BufferedVectorImage never reads this size
+#define ELAPSED_HALF_BITS (32u)
+// cppcheck-suppress [misra-c2012-2.5] a configuration without BufferedVectorImage never reads this mask
+#define ELAPSED_HALF_MASK (0xffffffffUL)
 
 // -----------------------------------------------------------------------------
 // Typedef
 // -----------------------------------------------------------------------------
 
 typedef vg_lite_matrix_t vg_transformation_matrix;
-typedef vg_lite_linear_gradient_t vg_gradient;
+
+/*
+ * @brief A gradient of a vector image, as the image generator encodes it and as a BufferedVectorImage stores it.
+ *
+ * It does not depend on the VGLite version.
+ */
+typedef struct {
+	uint32_t colors[VG_GRADIENT_MAX_STOPS];
+	uint32_t count;
+	uint32_t stops[VG_GRADIENT_MAX_STOPS];
+	float matrix[LLVG_MATRIX_SIZE];
+} vg_gradient;
+
 typedef uint32_t vg_path_param;
 typedef VG_DRAWING_VGLITE_draw_image_element_t draw_image_element;
 
@@ -148,12 +154,13 @@ typedef VG_DRAWING_VGLITE_draw_image_element_t draw_image_element;
  * @brief RAW and BVI
  */
 typedef struct vector_image vector_image_t;
+#if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
 typedef struct vector_buffered_image vector_buffered_image_t;
+#endif // #if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
 
 /*
  * @brief Image blocks
  */
-typedef enum vg_block_kind vg_block_kind_t;
 typedef struct vg_flags vg_flags_t;
 typedef struct vg_block vg_block_t;
 typedef struct vg_path_desc vg_path_desc_t;
@@ -163,9 +170,11 @@ typedef struct vg_block_group_animation vg_block_group_animation_t;
 typedef struct vg_block_group_end vg_block_group_end_t;
 typedef struct vg_block_color vg_block_color_t;
 typedef struct vg_block_gradient vg_block_gradient_t;
+#if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
 typedef struct vg_block_bvi_color vg_block_bvi_color_t;
 typedef struct vg_block_bvi_gradient vg_block_bvi_gradient_t;
 typedef struct vg_block_bvi_image vg_block_bvi_image_t;
+#endif // #if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
 typedef struct vg_block_animate_color vg_block_animate_color_t;
 typedef struct vg_block_animate_gradient vg_block_animate_gradient_t;
 
@@ -191,6 +200,7 @@ typedef struct vg_drawing vg_drawing_t;
 /*
  * @brief Internal MicroJVM element to retrieve a resource in the microejapp.o.
  */
+// cppcheck-suppress [misra-c2012-5.6,misra-c2012-5.7] no header of the Architecture declares SNIX_resource
 typedef struct {
 	void *data;
 	uint32_t size;
@@ -215,7 +225,7 @@ typedef void (* VG_RAW_apply_animation_t) (const vg_animation_header_t *animatio
 /*
  * @brief Types of image's blocks.
  */
-enum vg_block_kind {
+typedef enum {
 	// respect the order (hardcoded in VectorImage converter)
 
 	// RAW & BVI
@@ -236,7 +246,7 @@ enum vg_block_kind {
 	VG_BLOCK_BVI_GRADIENT,
 	VG_BLOCK_BVI_IMAGE,
 #endif // #if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
-};
+} vg_block_kind_t;
 
 // -----------------------------------------------------------------------------
 // Struct
@@ -253,7 +263,6 @@ enum vg_block_kind {
  */
 struct vg_flags {
 	uint32_t duration : 24;
-	// cppcheck-suppress [unusedStructMember] padding is not used
 	uint32_t : 5; // padding
 	uint32_t absolute : 1; // 0: addresses are relative (blocks, paths, etc.); 1: absolute
 	uint32_t ram : 1; // 0: image in RAM; 1: image in ROM
@@ -267,8 +276,9 @@ struct vg_block {
 	// block's kind (see vg_block_xxx)
 	vg_block_kind_t kind;
 
-	// warning: aligned on 1 byte is known by "sub" struct
-} __attribute__((packed));
+	// The size of the kind sets the offset of the first field of every "sub" struct. The struct is not packed: a
+	// packed struct has an alignment of 1, so a pointer to it converted to a "sub" struct may be unaligned.
+};
 
 /*
  * @brief Defines the description of a path. In a RAW image, the same path can
@@ -278,7 +288,7 @@ struct vg_path_desc {
 	float bounding_box[4];    // left, top, right, bottom
 	uint32_t length;
 	vg_lite_format_t format;
-	int : 24; // Padding
+	uint32_t : 24; // Padding
 
 	// + array of data of path
 };
@@ -287,11 +297,13 @@ struct vg_path_desc {
  * @brief Defines a block "path"; useful for all operations that draw a path.
  */
 struct vg_block_path {
+	// cppcheck-suppress [unusedStructMember] the image functions read it through a pointer to vg_block_t
 	vg_block_t block;
 
 	// common block's data for all VG drawings
 	uint8_t fill_rule;
-	uint8_t blend; // useless for static RAW images
+	// cppcheck-suppress [unusedStructMember] _draw_raw_image() reads it as header.path.blend of a BVI block
+	uint8_t blend; // the MicroVG blend mode of a BufferedVectorImage block, padding in a RAW image
 	uint8_t : 8; // Padding
 
 	vg_path_desc_t *desc;
@@ -306,7 +318,8 @@ struct vg_block_group_transform {
 	uint8_t padding0;
 	uint8_t padding1;
 	uint8_t padding2;
-	vg_transformation_matrix matrix;
+	// the matrix as the image generator encodes it, which does not depend on the VGLite version
+	float matrix[LLVG_MATRIX_SIZE];
 };
 
 /*
@@ -361,10 +374,10 @@ struct vg_block_color {
 struct vg_block_gradient {
 	vg_block_path_t path;
 
-	// /!\ the VGLite gradient is only constitued of the gradient header (colors and positions)
-	// see GRADIENT_COPY_SIZE
 	vg_gradient *gradient;
 };
+
+#if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
 
 /*
  * @brief Defines a block "path with a color in a buffered image"
@@ -372,7 +385,7 @@ struct vg_block_gradient {
 struct vg_block_bvi_color {
 	vg_block_color_t header;
 	vg_transformation_matrix path_deformation;
-	int32_t scissor[4];
+	ui_rect_t scissor;
 	vg_block_t *next;
 };
 
@@ -382,7 +395,7 @@ struct vg_block_bvi_color {
 struct vg_block_bvi_gradient {
 	vg_block_gradient_t header;
 	vg_transformation_matrix path_deformation;
-	int32_t scissor[4];
+	ui_rect_t scissor;
 	vg_block_t *next;
 	bool shared_gradient; // if true, means the gradient is shared with another block (must not free it)
 };
@@ -398,13 +411,15 @@ struct vg_block_bvi_image {
 
 	const vector_image_t *image;
 	jfloat matrix[LLVG_MATRIX_SIZE];
-	int32_t scissor[4];
+	ui_rect_t scissor;
 	jfloat color_matrix[COLOR_MATRIX_SIZE];
 	jint elapsed_msb; // prevent unalignment access
 	jint elapsed_lsb;
 
 	vg_block_t *next;
 };
+
+#endif // #if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
 
 /*
  * @brief  Defines a block "animate color of a path".
@@ -465,6 +480,7 @@ struct vg_animation_header {
  * @brief Defines an animation "Translate"
  */
 struct vg_animation_translate {
+	// cppcheck-suppress [unusedStructMember] the animation functions read it through a pointer to vg_animation_header_t
 	vg_animation_header_t header;
 	float start_x;
 	float start_y;
@@ -476,6 +492,7 @@ struct vg_animation_translate {
  * @brief Defines an animation "Translate XY"
  */
 struct vg_animation_translate_xy {
+	// cppcheck-suppress [unusedStructMember] the animation functions read it through a pointer to vg_animation_header_t
 	vg_animation_header_t header;
 	vg_path_interpolator_t *offset_path_interpolator;
 };
@@ -484,6 +501,7 @@ struct vg_animation_translate_xy {
  * @brief Defines an animation "Rotate"
  */
 struct vg_animation_rotate {
+	// cppcheck-suppress [unusedStructMember] the animation functions read it through a pointer to vg_animation_header_t
 	vg_animation_header_t header;
 	float start_angle;
 	float rotation_angle;
@@ -497,6 +515,7 @@ struct vg_animation_rotate {
  * @brief Defines an animation "Scale"
  */
 struct vg_animation_scale {
+	// cppcheck-suppress [unusedStructMember] the animation functions read it through a pointer to vg_animation_header_t
 	vg_animation_header_t header;
 	float scale_x_from;
 	float scale_x_to;
@@ -528,6 +547,7 @@ struct vg_animation_alpha {
  * @brief Defines an animation "Path data"
  */
 struct vg_animation_path_data {
+	// cppcheck-suppress [unusedStructMember] the animation functions read it through a pointer to vg_animation_header_t
 	vg_animation_header_t header;
 	vg_path_desc_t *from;
 	vg_path_desc_t *to;
@@ -546,6 +566,8 @@ struct vector_image {
 	vg_flags_t flags;
 	vg_block_t *first_block;
 };
+
+#if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
 
 /*
  * @brief Defines a buffered image
@@ -572,6 +594,8 @@ struct vector_buffered_image {
 	 */
 	vg_gradient *last_stored_gradient;
 };
+
+#endif // #if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
 
 /*
  * @brief Element of a chained list: a transformation
@@ -623,12 +647,8 @@ struct vg_drawing {
  * @param[in] path: the path of the resource to retrieve
  * @param[out] resource: the resource
  */
+// cppcheck-suppress [misra-c2012-8.5] no header of the Architecture declares SNIX_get_resource()
 extern int32_t SNIX_get_resource(char *path, SNIX_resource *resource);
-
-/*
- * @brief Function to retrieve the current scissor.
- */
-extern uint32_t vg_lite_get_scissor(int32_t **scissor);
 
 // -----------------------------------------------------------------------------
 // Global Variables
@@ -638,12 +658,17 @@ extern uint32_t vg_lite_get_scissor(int32_t **scissor);
  * @brief Gradient used for all drawings with gradient (only one image allocation,
  * does not alterate the original gradient's matrix and colors, etc.).
  */
-static vg_gradient render_gradient;
+static vg_lite_linear_gradient_t render_gradient;
+
+/*
+ * @brief Tells whether render_gradient holds the colors and the stops of the last gradient loaded in it.
+ */
+static bool render_gradient_loaded;
 
 /*
  * @brief Path used for all drawings.
  */
-static vg_lite_path_t render_path;
+static vg_lite_path_t image_render_path;
 
 /*
  * @brief Working data to draw an image (RAW or BVI)
@@ -661,6 +686,7 @@ static void *bvi_target;
 
 #ifdef DEBUG_ALLOCATOR
 static uint32_t cumul = 0;
+// cppcheck-suppress [misra-c2012-8.9] _free_data() logs it too with VG_VGLITE_LOG_LEVEL at the informative level
 static uint32_t max = 0;
 #endif
 
@@ -670,12 +696,12 @@ static uint32_t max = 0;
 
 static inline const void * get_addr(const void *addr, size_t memory_offset) {
 	assert(NULL != addr);
-	// cppcheck-suppress [misra-c2012-11.5,misra-c2012-18.4] go to the expected address
-	return (const void *)(((const uint8_t *)addr) + memory_offset);
+	// cppcheck-suppress [misra-c2012-11.5] the offset in bytes gives the address of a block of the image
+	return (const void *)&((const uint8_t *)addr)[memory_offset];
 }
 
 static inline uintptr_t offset_address(uintptr_t addr, size_t offset) {
-	assert(NULL != addr);
+	assert(0U != addr);
 	return addr + offset;
 }
 
@@ -689,6 +715,7 @@ static inline const vg_path_desc_t * get_path_addr(const vg_path_desc_t *path, s
 }
 
 static inline const vg_gradient * get_gradient_addr(const vg_gradient *gradient, size_t memory_offset) {
+	// cppcheck-suppress [misra-c2012-11.5] the offset of the image gives the address of a gradient
 	return (const vg_gradient *)get_addr(gradient, memory_offset);
 }
 
@@ -712,11 +739,11 @@ static void _free_data(const void *data) {
 		--addr;
 		uint32_t size = *addr;
 		cumul -= size;
-		PRINTF("free %u\t0x%x\t(%u/%u)\n", size, addr, cumul, max);
-		// cppcheck-suppress [misra-c2012-11.8] allow cast to uint8_t*
+		VG_VGLITE_LOG_INFO("free %u\t%p\t(%u/%u)", size, (const void *)addr, cumul, max);
+		// cppcheck-suppress [misra-c2012-11.5,misra-c2012-11.8] the image heap frees the block of bytes that it gave
 		FREE((uint8_t *)addr);
 #else
-		// cppcheck-suppress [misra-c2012-11.8] allow cast to uint8_t*
+		// cppcheck-suppress [misra-c2012-11.5,misra-c2012-11.8] the image heap frees the block of bytes that it gave
 		FREE((uint8_t *)data);
 #endif /* ifdef DEBUG_ALLOCATOR */
 	}
@@ -737,15 +764,20 @@ static inline uint8_t * _alloc_data(uint32_t size) {
 	max = (cumul > max) ? cumul : max;
 #endif
 
+	// cppcheck-suppress [misra-c2012-11.5] the image heap returns the address of a block of bytes
 	uint8_t *ret = MALLOC(size);
 	if (NULL == ret) {
-		VG_LOG_ERROR("MicroUI images heap: cannot allocate %u bytes", (unsigned int)size);
+		VG_VGLITE_LOG_ERROR("MicroUI images heap: cannot allocate %u bytes", (unsigned int)size);
 	}
 
 #ifdef DEBUG_ALLOCATOR
-	VG_LOG_INFO("alloc %u\t0x%x\t(%u/%u)", size, ret, cumul, max);
-	*((uint32_t *)ret) = size;
-	ret += 4u;
+	if (NULL != ret) {
+		VG_VGLITE_LOG_INFO("alloc %u\t%p\t(%u/%u)", size, (void *)ret, cumul, max);
+		// cppcheck-suppress [misra-c2012-11.3] the debug allocator writes a 32-bit header before each block
+		*((uint32_t *)ret) = size;
+		// cppcheck-suppress [misra-c2012-18.4] the debug allocator returns the address after its 32-bit header
+		ret += 4u;
+	}
 #endif
 
 	return ret;
@@ -794,7 +826,7 @@ static inline bool _is_image_bvi(const vector_image_t *image) {
  * @return the pointer to the stored transformation or NULL (OOM).
  */
 static vg_transformation_t * _store_vg_transformation(const vg_transformation_t *transformation) {
-	// cppcheck-suppress [misra-c2012-11.3] the stored data is a vg_transformation_t for sure
+	// cppcheck-suppress [misra-c2012-11.5] the image heap holds a copy of the transformation
 	return (vg_transformation_t *)_store_data(transformation, sizeof(vg_transformation_t));
 }
 
@@ -838,7 +870,7 @@ static uint32_t _filter_color(uint32_t color, const float color_matrix[]) {
 
 static void _filter_gradient(vg_gradient *gradient, const float color_matrix[]) {
 	uint32_t *colors = (uint32_t *)gradient->colors;
-	for (int i = 0; i < gradient->count; i++) {
+	for (uint32_t i = 0U; i < gradient->count; i++) {
 		colors[i] = _filter_color(colors[i], color_matrix);
 	}
 }
@@ -867,7 +899,7 @@ static void _prepare_gradient_colors(vg_gradient *gradient, uint32_t alpha, cons
 	}
 	if ((uint32_t)0xff != alpha) {
 		uint32_t *colors = (uint32_t *)gradient->colors;
-		for (int i = 0; i < gradient->count; i++) {
+		for (uint32_t i = 0U; i < gradient->count; i++) {
 			colors[i] = VG_HELPER_apply_alpha(colors[i], alpha);
 		}
 	}
@@ -877,18 +909,15 @@ static float _get_path_interpolator_at_time(const vg_path_interpolator_t *interp
                                             bool apply_x_transformation) {
 	// retrieve arrays addresses
 	const uint8_t *data_offset = (const uint8_t *)interpolator;
-	// cppcheck-suppress [misra-c2012-18.4] points after the interpolator
-	data_offset += sizeof(vg_path_interpolator_t);
+	data_offset = &data_offset[sizeof(vg_path_interpolator_t)];
 	// cppcheck-suppress [misra-c2012-11.3] data_offset points on a 16-bit array for sure
 	const int16_t *end_time_ratio = (const int16_t *)data_offset;
 	uint32_t ratio_array_length = interpolator->size + 1u;
 	ratio_array_length &= ~1;
-	// cppcheck-suppress [misra-c2012-18.4] points after the ratio array
-	data_offset += ratio_array_length * sizeof(int16_t);
+	data_offset = &data_offset[ratio_array_length * sizeof(int16_t)];
 	// cppcheck-suppress [misra-c2012-11.3,invalidPointerCast] data_offset points on a float array for sure
 	const float *start_x = (const float *)data_offset;
-	// cppcheck-suppress [misra-c2012-18.4] points after the start X array
-	data_offset += interpolator->size * sizeof(float);
+	data_offset = &data_offset[interpolator->size * sizeof(float)];
 	// cppcheck-suppress [misra-c2012-11.3,invalidPointerCast] data_offset points on a float array for sure
 	const float *start_y = (const float *)data_offset;
 
@@ -896,7 +925,8 @@ static float _get_path_interpolator_at_time(const vg_path_interpolator_t *interp
 	const float *values = apply_x_transformation ? start_x : start_y;
 
 	// get a ratio between 0x0000 and 0xffff (TIMERATIO_RANGE)
-	int32_t time_ratio = (int32_t)(MIN(MAX(time, 0.f), 1.f) * (float)TIMERATIO_RANGE);
+	float ratio = MIN(MAX(time, 0.f), 1.f) * (float)TIMERATIO_RANGE;
+	int32_t time_ratio = (int32_t)ratio;
 
 	int32_t origin = 0;
 	float ret = 0.f;
@@ -1029,24 +1059,27 @@ static void _apply_group_animation_scale(const vg_animation_header_t *animation,
  *         values in the same way.
  */
 static uint32_t _interpolate_color(float fraction, uint32_t start_color, uint32_t end_color) {
-	float startA = ((float)(COLOR_GET_CHANNEL(start_color, ARGB8888, ALPHA))) / COLOR_ARGB8888_CHANNEL_MASK;
-	float startR = ((float)(COLOR_GET_CHANNEL(start_color, ARGB8888, RED))) / COLOR_ARGB8888_CHANNEL_MASK;
-	float startG = ((float)(COLOR_GET_CHANNEL(start_color, ARGB8888, GREEN))) / COLOR_ARGB8888_CHANNEL_MASK;
-	float startB = ((float)(COLOR_GET_CHANNEL(start_color, ARGB8888, BLUE))) / COLOR_ARGB8888_CHANNEL_MASK;
+	const uint32_t channel_mask = COLOR_ARGB8888_CHANNEL_MASK;
+	const float channel_max = (float)channel_mask;
 
-	float endA = ((float)(COLOR_GET_CHANNEL(end_color, ARGB8888, ALPHA))) / COLOR_ARGB8888_CHANNEL_MASK;
-	float endR = ((float)(COLOR_GET_CHANNEL(end_color, ARGB8888, RED))) / COLOR_ARGB8888_CHANNEL_MASK;
-	float endG = ((float)(COLOR_GET_CHANNEL(end_color, ARGB8888, GREEN))) / COLOR_ARGB8888_CHANNEL_MASK;
-	float endB = ((float)(COLOR_GET_CHANNEL(end_color, ARGB8888, BLUE))) / COLOR_ARGB8888_CHANNEL_MASK;
+	float startA = ((float)(COLOR_GET_CHANNEL(start_color, ARGB8888, ALPHA))) / channel_max;
+	float startR = ((float)(COLOR_GET_CHANNEL(start_color, ARGB8888, RED))) / channel_max;
+	float startG = ((float)(COLOR_GET_CHANNEL(start_color, ARGB8888, GREEN))) / channel_max;
+	float startB = ((float)(COLOR_GET_CHANNEL(start_color, ARGB8888, BLUE))) / channel_max;
+
+	float endA = ((float)(COLOR_GET_CHANNEL(end_color, ARGB8888, ALPHA))) / channel_max;
+	float endR = ((float)(COLOR_GET_CHANNEL(end_color, ARGB8888, RED))) / channel_max;
+	float endG = ((float)(COLOR_GET_CHANNEL(end_color, ARGB8888, GREEN))) / channel_max;
+	float endB = ((float)(COLOR_GET_CHANNEL(end_color, ARGB8888, BLUE))) / channel_max;
 
 	// convert from sRGB to linear
-	startR = (float)powf(startR, GAMMA_VALUE);
-	startG = (float)powf(startG, GAMMA_VALUE);
-	startB = (float)powf(startB, GAMMA_VALUE);
+	startR = powf(startR, GAMMA_VALUE);
+	startG = powf(startG, GAMMA_VALUE);
+	startB = powf(startB, GAMMA_VALUE);
 
-	endR = (float)powf(endR, GAMMA_VALUE);
-	endG = (float)powf(endG, GAMMA_VALUE);
-	endB = (float)powf(endB, GAMMA_VALUE);
+	endR = powf(endR, GAMMA_VALUE);
+	endG = powf(endG, GAMMA_VALUE);
+	endB = powf(endB, GAMMA_VALUE);
 
 	// compute the interpolated color in linear space
 	float a = startA + (fraction * (endA - startA));
@@ -1055,10 +1088,10 @@ static uint32_t _interpolate_color(float fraction, uint32_t start_color, uint32_
 	float b = startB + (fraction * (endB - startB));
 
 	// convert back to sRGB in the [0..255] range
-	a = a * COLOR_ARGB8888_CHANNEL_MASK;
-	r = (float)powf(r, 1.0 / GAMMA_VALUE) * COLOR_ARGB8888_CHANNEL_MASK;
-	g = (float)powf(g, 1.0 / GAMMA_VALUE) * COLOR_ARGB8888_CHANNEL_MASK;
-	b = (float)powf(b, 1.0 / GAMMA_VALUE) * COLOR_ARGB8888_CHANNEL_MASK;
+	a = a * channel_max;
+	r = powf(r, 1.0f / GAMMA_VALUE) * channel_max;
+	g = powf(g, 1.0f / GAMMA_VALUE) * channel_max;
+	b = powf(b, 1.0f / GAMMA_VALUE) * channel_max;
 
 	return COLOR_SET_COLOR((uint32_t)roundf(a), (uint32_t)roundf(r), (uint32_t)roundf(g), (uint32_t)roundf(b),
 	                       ARGB8888);
@@ -1140,13 +1173,14 @@ static void _interpolate_paths(vg_lite_path_t *pathDest, const vg_path_desc_t *p
 	pathDest->bounding_box[3] = fDest;
 
 	// Compute commands
+	// cppcheck-suppress [misra-c2012-11.5] the commands of a VGLite path are 32-bit words
 	vg_path_param *dataDest = (vg_path_param *)pathDest->path;
 	// cppcheck-suppress [misra-c2012-11.5] path is a 32-bit array for sure
 	const vg_path_param *dataSrc1 = (const vg_path_param *)get_path_data_addr(pathSrc1);
 	// cppcheck-suppress [misra-c2012-11.5] path is a 32-bit array for sure
 	const vg_path_param *dataSrc2 = (const vg_path_param *)get_path_data_addr(pathSrc2);
 
-	// cppcheck-suppress [misra-c2012-11.4] path is a 32-bit array for sure
+	// cppcheck-suppress [misra-c2012-11.4,misra-c2012-11.6] the end of the path is its address plus its length in bytes
 	const vg_path_param *dataDestEnd = (const vg_path_param *)(((uint32_t)pathDest->path) + pathSrc1->length);
 
 	while (dataDest < dataDestEnd) {
@@ -1177,6 +1211,7 @@ static void _apply_path_animation_path_data(const vg_animation_header_t *animati
                                             size_t memory_offset, bool last) {
 	// cppcheck-suppress [misra-c2012-11.3] animations is a vg_animation_path_data_t for sure
 	const vg_animation_path_data_t *animation_path_data = (const vg_animation_path_data_t *)animation;
+	// cppcheck-suppress [misra-c2012-11.5] the path animation gets back the VGLite path of its caller
 	vg_lite_path_t *dest = (vg_lite_path_t *)data;
 
 	if (!last) {
@@ -1215,10 +1250,10 @@ static void _apply_get_path_animation_path_length(const vg_animation_header_t *a
 static void _apply_animation(const vg_animation_header_t *animation, void *data, jlong atTime,
                              VG_RAW_apply_animation_t _animation_fct, size_t memory_offset) {
 	int32_t begin = animation->begin;
-	int32_t duration = animation->duration;
-	int32_t keep_duration = animation->keep_duration;
 
 	if (atTime >= begin) {
+		int32_t duration = animation->duration;
+		int32_t keep_duration = animation->keep_duration;
 		if (atTime < (begin + duration)) {
 			// the current frame isn't the last one
 			_animation_fct(animation, data, (atTime - begin), memory_offset, false);
@@ -1360,78 +1395,148 @@ static uint32_t _get_path_animations_path_max_length(const vg_lite_path_t *path,
 }
 
 static inline void _store_matrix(vg_transformation_matrix *dest, const vg_transformation_matrix *src) {
-	(void)memcpy((void *)dest, (void *)src, sizeof(vg_transformation_matrix));
+	(void)memcpy(dest, src, sizeof(vg_transformation_matrix));
 }
 
 /*
  * @brief path is in ROM (RAW): have to copy the path in a local structure and update the address.
  */
 static void _prepare_render_path(const vg_path_desc_t *path) {
-	vg_lite_init_path(
-		&render_path,
-		path->format,
-		VG_LITE_HIGH,
-		path->length,
-		// cppcheck-suppress [misra-c2012-11.8] vg_lite requires a void*
-		(void *)get_path_data_addr(path), path->bounding_box[0], path->bounding_box[1], path->bounding_box[2],
-		path->bounding_box[3]
-		);
-	render_path.path_type = VG_LITE_DRAW_FILL_PATH;
+	VG_VGLITE_HELPER_assert_success(vg_lite_init_path(&image_render_path,
+	                                                  path->format,
+	                                                  VG_LITE_HIGH,
+	                                                  path->length,
+	                                                  // cppcheck-suppress [misra-c2012-11.8] vg_lite requires a void*
+	                                                  (void *)get_path_data_addr(path),
+	                                                  path->bounding_box[0], path->bounding_box[1],
+	                                                  path->bounding_box[2], path->bounding_box[3]));
+	image_render_path.path_type = VG_LITE_DRAW_FILL_PATH;
 }
 
 static inline jint _draw_render_path(const vg_path_desc_t *desc, draw_image_element drawer,
                                      const vg_transformation_matrix *matrix, const vg_block_path_t *op,
-                                     uint32_t color) {
+                                     uint32_t color, vg_lite_blend_t blend) {
 	_prepare_render_path(desc);
-	return (*drawer)(&render_path, VG_VGLITE_HELPER_get_fill_rule(op->fill_rule), matrix, VG_LITE_BLEND_SRC_OVER, color,
-	                 NULL, false);
+	return (*drawer)(&image_render_path, VG_VGLITE_HELPER_get_fill_rule(op->fill_rule), matrix, blend, color, NULL,
+	                 false);
 }
 
 static inline jint _draw_render_gradient(const vg_path_desc_t *desc, draw_image_element drawer,
                                          const vg_transformation_matrix *matrix, uint8_t fill_rule,
-                                         bool is_new_gradient) {
+                                         bool is_new_gradient, vg_lite_blend_t blend) {
 	_prepare_render_path(desc);
-	return (*drawer)(&render_path, VG_VGLITE_HELPER_get_fill_rule(fill_rule), matrix, VG_LITE_BLEND_SRC_OVER, 0,
-	                 &render_gradient, is_new_gradient);
+	return (*drawer)(&image_render_path, VG_VGLITE_HELPER_get_fill_rule(fill_rule), matrix, blend, 0, &render_gradient,
+	                 is_new_gradient);
 }
 
 static inline jint _draw_animated_path(const vg_path_desc_t *desc, draw_image_element drawer,
                                        vg_transformation_matrix *matrix, const vg_block_path_t *op, uint32_t color) {
 	(void)desc;
-	return (*drawer)(&render_path, VG_VGLITE_HELPER_get_fill_rule(op->fill_rule), matrix, VG_LITE_BLEND_SRC_OVER, color,
+	return (*drawer)(&image_render_path, VG_VGLITE_HELPER_get_fill_rule(op->fill_rule), matrix, VG_LITE_BLEND_SRC_OVER,
+	                 color,
 	                 NULL, false);
 }
 
 static inline jint _draw_animated_gradient(const vg_path_desc_t *desc, draw_image_element drawer,
                                            vg_transformation_matrix *matrix, uint8_t fill_rule, bool is_new_gradient) {
 	(void)desc;
-	return (*drawer)(&render_path, VG_VGLITE_HELPER_get_fill_rule(fill_rule), matrix, VG_LITE_BLEND_SRC_OVER, 0,
+	return (*drawer)(&image_render_path, VG_VGLITE_HELPER_get_fill_rule(fill_rule), matrix, VG_LITE_BLEND_SRC_OVER, 0,
 	                 &render_gradient, is_new_gradient);
 }
 
-static bool _prepare_render_gradient(const vg_drawing_t *drawing_data, const vg_block_gradient_t *op, uint8_t alpha,
-                                     const float color_matrix[], const vg_transformation_matrix *transformation) {
+/*
+ * @brief Tells whether render_gradient holds the colors and the stops of a gradient.
+ *
+ * A drawing may pre-multiply the colors of render_gradient: they then differ from the colors of the gradient.
+ *
+ * @param[in] gradient: the gradient
+ *
+ * @return true when render_gradient holds the gradient
+ */
+static bool _is_render_gradient(const vg_gradient *gradient) {
+	bool equal = render_gradient_loaded && (render_gradient.count == gradient->count);
+	for (uint32_t i = 0u; equal && (i < gradient->count); i++) {
+		equal = (render_gradient.colors[i] == gradient->colors[i]) && (render_gradient.stops[i] == gradient->stops[i]);
+	}
+	return equal;
+}
+
+/*
+ * @brief Loads the colors and the stops of a gradient in render_gradient.
+ *
+ * The load cannot fail with VGLite 3. A VGLite version whose gradient holds pointers loads it with
+ * vg_lite_set_grad(), which can fail: adapt this body, and return its error.
+ *
+ * @param[in] gradient: the gradient
+ *
+ * @return LLVG_SUCCESS
+ */
+static jint _load_render_gradient(const vg_gradient *gradient) {
+	uint32_t count = MEJ_MIN(gradient->count, VG_GRADIENT_MAX_STOPS);
+	render_gradient.count = count;
+	for (uint32_t i = 0u; i < count; i++) {
+		render_gradient.colors[i] = gradient->colors[i];
+		render_gradient.stops[i] = gradient->stops[i];
+	}
+	render_gradient_loaded = true;
+	return LLVG_SUCCESS;
+}
+
+#if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
+
+/*
+ * @brief Converts a VGLite gradient into a gradient of a vector image.
+ *
+ * @param[out] dest: the gradient to fill
+ * @param[in] src: the VGLite gradient
+ */
+static void _to_vg_gradient(vg_gradient *dest, const vg_lite_linear_gradient_t *src) {
+	(void)memset(dest, 0, sizeof(vg_gradient));
+	uint32_t count = MEJ_MIN(src->count, VG_GRADIENT_MAX_STOPS);
+	dest->count = count;
+	for (uint32_t i = 0u; i < count; i++) {
+		dest->colors[i] = src->colors[i];
+		dest->stops[i] = src->stops[i];
+	}
+	(void)memcpy(dest->matrix, MAP_NATIVE_MATRIX(&(src->matrix)), sizeof(dest->matrix));
+}
+
+#endif // #if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
+
+/*
+ * @brief Loads the gradient of an operation in render_gradient, the VGLite gradient of every drawing.
+ *
+ * @param[in] drawing_data: the image being drawn
+ * @param[in] op: the operation that holds the gradient
+ * @param[in] alpha: the opacity to apply on the gradient colors
+ * @param[in] color_matrix: the color matrix to apply on the gradient colors, may be null
+ * @param[in] transformation: the transformation to apply on the gradient matrix
+ * @param[out] is_new_gradient: true when render_gradient did not hold this gradient: the drawer updates the image of
+ * the gradient
+ *
+ * @return LLVG_SUCCESS, or the error of _load_render_gradient()
+ */
+static jint _prepare_render_gradient(const vg_drawing_t *drawing_data, const vg_block_gradient_t *op, uint8_t alpha,
+                                     const float color_matrix[], const vg_transformation_matrix *transformation,
+                                     bool *is_new_gradient) {
+	jint ret = LLVG_SUCCESS;
+
 	// copy op's gradient in a local gradient to apply the opacity
 	vg_gradient local_gradient;
 	const vg_gradient *op_gradient = get_gradient_addr(op->gradient, drawing_data->memory_offset);
-	(void)memcpy(&local_gradient, op_gradient, GRADIENT_COPY_SIZE);
+	(void)memcpy(&local_gradient, op_gradient, sizeof(vg_gradient));
 	_prepare_gradient_colors(&local_gradient, alpha, color_matrix);
 
-	vg_gradient *p_render_gradient = &render_gradient;
-	bool is_new_gradient = (0 != memcmp(p_render_gradient, &local_gradient, GRADIENT_CMP_SIZE));
-
-	if (is_new_gradient) {
-		// copy the new gradient data in shared gradient
-		(void)memcpy(p_render_gradient, &local_gradient, GRADIENT_COPY_SIZE);
+	*is_new_gradient = !_is_render_gradient(&local_gradient);
+	if (*is_new_gradient) {
+		ret = _load_render_gradient(&local_gradient);
 	}
 
 	// update the gradient's matrix
-	LLVG_MATRIX_IMPL_multiply(
-		MAP_NATIVE_MATRIX(&(p_render_gradient->matrix)), MAP_NATIVE_MATRIX(transformation),
-		MAP_NATIVE_MATRIX(&op_gradient->matrix)
-		);
+	LLVG_MATRIX_IMPL_multiply(MAP_NATIVE_MATRIX(&(render_gradient.matrix)), MAP_NATIVE_MATRIX(transformation),
+	                          op_gradient->matrix);
 
-	return is_new_gradient;
+	return ret;
 }
 
 static uint8_t * _animate_render_path(const vg_path_desc_t *animated_path, jlong elapsed_time,
@@ -1445,26 +1550,27 @@ static uint8_t * _animate_render_path(const vg_path_desc_t *animated_path, jlong
 
 	if ((uint8_t)0 < nb_animations) {
 		// allocate a command buffer where "from" and "to" will be merged
-		uint32_t size = _get_path_animations_path_max_length(&render_path, elapsed_time, first_animation, nb_animations,
+		uint32_t size = _get_path_animations_path_max_length(&image_render_path, elapsed_time, first_animation,
+		                                                     nb_animations,
 		                                                     memory_offset);
 		command_buffer = _alloc_data(size);
 
 		if (NULL != command_buffer) {
-			void *original_commands = render_path.path;
-			int32_t original_commands_length = render_path.path_length;
+			void *original_commands = image_render_path.path;
+			int32_t original_commands_length = image_render_path.path_length;
 
 			// update the destination commands buffer address
-			render_path.path = (void *)command_buffer;
-			render_path.path_length = 0;
+			image_render_path.path = (void *)command_buffer;
+			image_render_path.path_length = 0;
 
 			// update path commands, the path length and the bounding box
-			(void)_apply_path_animations_path_data(&render_path, elapsed_time, first_animation, nb_animations,
+			(void)_apply_path_animations_path_data(&image_render_path, elapsed_time, first_animation, nb_animations,
 			                                       memory_offset);
 
-			if (0 == render_path.path_length) {
+			if (0 == image_render_path.path_length) {
 				// no animation has been applied: restore the original path
-				render_path.path = original_commands;
-				render_path.path_length = original_commands_length;
+				image_render_path.path = original_commands;
+				image_render_path.path_length = original_commands_length;
 
 				// free the useless command buffer
 				_free_data(command_buffer);
@@ -1489,18 +1595,18 @@ static inline void _animation_path_end(const uint8_t *command_buffer) {
 }
 
 static inline vg_block_t * _go_to_next_block(vg_block_t *block, size_t size) {
-	// cppcheck-suppress [misra-c2012-11.3,misra-c2012-18.4] cast the block in a u8 address and points to the next block
-	return (vg_block_t *)(((uint8_t *)block) + size);
+	// cppcheck-suppress [misra-c2012-11.3] the next block of the image starts size bytes after this one
+	return (vg_block_t *)&((uint8_t *)block)[size];
 }
 
 static inline const vg_block_t * _go_to_next_block_const(const vg_block_t *block, size_t size) {
-	// cppcheck-suppress [misra-c2012-11.3,misra-c2012-18.4] cast the block in a u8 address and points to the next block
-	return (const vg_block_t *)(((const uint8_t *)block) + size);
+	// cppcheck-suppress [misra-c2012-11.3] the next block of the image starts size bytes after this one
+	return (const vg_block_t *)&((const uint8_t *)block)[size];
 }
 
 static jint _manage_block_gradient(const vg_drawing_t *drawing_data, draw_image_element target, const vg_block_t *block,
                                    const vg_transformation_matrix *matrix, uint32_t alpha, const float color_matrix[],
-                                   const vg_transformation_matrix *gradient_deformation) {
+                                   const vg_transformation_matrix *gradient_deformation, vg_lite_blend_t blend) {
 	// cppcheck-suppress [misra-c2012-11.3] block is a vg_block_gradient_t for sure
 	const vg_block_gradient_t *op = (const vg_block_gradient_t *)block;
 
@@ -1508,9 +1614,13 @@ static jint _manage_block_gradient(const vg_drawing_t *drawing_data, draw_image_
 	const vg_path_desc_t *desc = get_path_addr(op->path.desc, drawing_data->memory_offset);
 
 	// prepare the gradient
-	bool is_new_gradient = _prepare_render_gradient(drawing_data, op, alpha, color_matrix, gradient_deformation);
+	bool is_new_gradient;
+	jint ret = _prepare_render_gradient(drawing_data, op, alpha, color_matrix, gradient_deformation, &is_new_gradient);
 
-	return _draw_render_gradient(desc, target, matrix, op->path.fill_rule, is_new_gradient);
+	if (LLVG_SUCCESS == ret) {
+		ret = _draw_render_gradient(desc, target, matrix, op->path.fill_rule, is_new_gradient, blend);
+	}
+	return ret;
 }
 
 static void _get_image_parameters(const vector_image_t *image, vg_drawing_t *drawing_data) {
@@ -1526,8 +1636,7 @@ static void _get_image_parameters(const vector_image_t *image, vg_drawing_t *dra
 	// cppcheck-suppress [misra-c2012-11.8] get the address of the block
 	uint8_t *first_block_addr = (uint8_t *)image->first_block;
 
-	// cppcheck-suppress [misra-c2012-18.4] adds the absolute memory offset
-	first_block_addr += drawing_data->memory_offset;
+	first_block_addr = &first_block_addr[drawing_data->memory_offset];
 
 	// cppcheck-suppress [misra-c2012-11.3] address points to the first block for sure
 	drawing_data->first_block = (vg_block_t *)first_block_addr;
@@ -1554,16 +1663,15 @@ static inline void _bvi_tag_image_as_absolute(vector_image_t *image) {
 
 static vg_path_desc_t * _bvi_store_native_path(const vg_lite_path_t *path) {
 	// cppcheck-suppress [misra-c2012-11.3] the allocated data is a vg_path_desc_t for sure
-	vg_path_desc_t *data = (vg_path_desc_t *)_alloc_data(sizeof(vg_path_desc_t) + path->path_length);
+	vg_path_desc_t *data = (vg_path_desc_t *)_alloc_data(sizeof(vg_path_desc_t) + (size_t)path->path_length);
 
 	if (NULL != data) {
 		uint8_t *cmd_addr = (uint8_t *)data;
 
-		// cppcheck-suppress [misra-c2012-18.4] points after the path description
-		cmd_addr += sizeof(vg_path_desc_t);
+		cmd_addr = &cmd_addr[sizeof(vg_path_desc_t)];
 
-		(void)memcpy((void *)&(data->bounding_box), (void *)&(path->bounding_box), (size_t)4 * sizeof(float));
-		(void)memcpy((void *)cmd_addr, path->path, path->path_length);
+		(void)memcpy(&(data->bounding_box), &(path->bounding_box), sizeof(data->bounding_box));
+		(void)memcpy(cmd_addr, path->path, path->path_length);
 		data->format = path->format;
 		data->length = path->path_length;
 	}
@@ -1572,7 +1680,8 @@ static vg_path_desc_t * _bvi_store_native_path(const vg_lite_path_t *path) {
 }
 
 static inline vg_gradient * _bvi_store_native_gradient(const vg_gradient *grad) {
-	return (vg_gradient *)_store_data(grad, GRADIENT_COPY_SIZE);
+	// cppcheck-suppress [misra-c2012-11.5] the image heap holds a copy of the gradient
+	return (vg_gradient *)_store_data(grad, sizeof(vg_gradient));
 }
 
 static inline vg_block_t * _bvi_free_operation_color(vg_block_bvi_color_t *op) {
@@ -1654,13 +1763,10 @@ static inline jint _bvi_link_operations(vector_buffered_image_t *raw, vg_block_t
 	return ret;
 }
 
-static void _bvi_save_current_native_scissor(int32_t *dest) {
-	int32_t *scissor;
-	if (0u != vg_lite_get_scissor(&scissor)) {
-		(void)memcpy((void *)dest, (void *)scissor, 4u * sizeof(int32_t));
-	} else {
+static void _bvi_save_current_native_scissor(ui_rect_t *dest) {
+	if (!UI_VGLITE_get_scissor(dest)) {
 		// no clip: -1 is not a valid X clip value
-		dest[0] = -1;
+		dest->x1 = -1;
 	}
 }
 
@@ -1685,8 +1791,8 @@ static jint _bvi_add_draw_raw_image(
 		op->block.kind = VG_BLOCK_BVI_IMAGE;
 		op->alpha = (jchar)alpha;
 		op->image = source;
-		(void)memcpy((void *)&(op->matrix), (void *)matrix, (size_t)LLVG_MATRIX_SIZE * sizeof(jfloat));
-		_bvi_save_current_native_scissor(op->scissor);
+		(void)memcpy(&(op->matrix), matrix, (size_t)LLVG_MATRIX_SIZE * sizeof(jfloat));
+		_bvi_save_current_native_scissor(&(op->scissor));
 		if (NULL != color_matrix) {
 			// required size is checked by Java library
 			(void)memcpy((void *)&(op->color_matrix), color_matrix, COLOR_MATRIX_SIZE * sizeof(jfloat));
@@ -1695,7 +1801,8 @@ static jint _bvi_add_draw_raw_image(
 			op->flags = 0u;
 		}
 		op->elapsed_msb = (jint)elapsed;
-		op->elapsed_lsb = (jint)(elapsed >> 32);
+		uint64_t elapsed_high = (uint64_t)elapsed >> ELAPSED_HALF_BITS;
+		op->elapsed_lsb = (jint)elapsed_high;
 
 		// cppcheck-suppress [misra-c2012-11.3] operation is a vg_block_t
 		ret = _bvi_link_operations(dest, (vg_block_t *)op, &(op->next), false);
@@ -1707,9 +1814,11 @@ static jint _bvi_add_draw_raw_image(
 /*
  * @brief Function type is "draw_image_element" (called by _draw_raw_image()).
  */
+// cppcheck-suppress-begin [constParameterCallback] the signature is the one of VG_DRAWING_VGLITE_draw_image_element_t
 static jint _bvi_add_image_element(const vg_lite_path_t *path, vg_lite_fill_t fill_rule,
                                    const vg_transformation_matrix *matrix, vg_lite_blend_t blend, vg_lite_color_t color,
-                                   vg_gradient *shared_gradient, bool is_new_gradient) {
+                                   vg_lite_linear_gradient_t *shared_gradient, bool is_new_gradient) {
+	// cppcheck-suppress-end [constParameterCallback]
 	(void)is_new_gradient;
 	jint ret;
 	if (NULL == shared_gradient) {
@@ -1739,9 +1848,24 @@ static void _bvi_transform_point(vg_lite_point_t *result, vg_lite_float_t x, vg_
 		vg_lite_float_t pt_y = (x * matrix->m[1][0]) + (y * matrix->m[1][1]) + matrix->m[1][2];
 
 		/* Compute projected x and y. */
-		result->x = (int)(pt_x / pt_w);
-		result->y = (int)(pt_y / pt_w);
+		vg_lite_float_t projected_x = pt_x / pt_w;
+		vg_lite_float_t projected_y = pt_y / pt_w;
+		result->x = (int)projected_x;
+		result->y = (int)projected_y;
 	}
+}
+
+/*
+ * @brief Bounds a coordinate of a scissor to the coordinates of a ui_rect_t whose width and height are a jshort.
+ *
+ * No destination buffer has a pixel outside these bounds, so the bounded scissor crops the same pixels.
+ *
+ * @param[in] coordinate: the coordinate
+ *
+ * @return the bounded coordinate
+ */
+static jshort _bvi_bound_scissor_coordinate(int32_t coordinate) {
+	return (jshort)MEJ_MAX(0, MEJ_MIN(coordinate, (int32_t)INT16_MAX - 1));
 }
 
 /*
@@ -1755,20 +1879,20 @@ static void _bvi_transform_point(vg_lite_point_t *result, vg_lite_float_t x, vg_
  *
  * @return false when no drawing should be performed (empty scissor), true otherise.
  */
-static bool _bvi_apply_scissor(const int32_t *scissor, const vg_transformation_matrix *matrix,
-                               const int32_t **current_scissor) {
+static bool _bvi_apply_scissor(const ui_rect_t *scissor, const vg_transformation_matrix *matrix,
+                               const ui_rect_t **current_scissor) {
 	bool draw = true;
 
-	if (scissor[0] >= 0) {
+	if (scissor->x1 >= 0) {
 		vg_lite_point_t x0y0;
 		vg_lite_point_t x0y1;
 		vg_lite_point_t x1y0;
 		vg_lite_point_t x1y1;
 
-		int32_t x0 = scissor[0];
-		int32_t y0 = scissor[1];
-		int32_t x1 = scissor[0] + scissor[2] - 1;
-		int32_t y1 = scissor[1] + scissor[3] - 1;
+		int32_t x0 = scissor->x1;
+		int32_t y0 = scissor->y1;
+		int32_t x1 = scissor->x2;
+		int32_t y1 = scissor->y2;
 
 		// get the scissor points adjusted with the given matrix.
 		_bvi_transform_point(&x0y0, (vg_lite_float_t)(x0 + 0.5f), (vg_lite_float_t)(y0 + 0.5f), matrix);
@@ -1782,10 +1906,10 @@ static bool _bvi_apply_scissor(const int32_t *scissor, const vg_transformation_m
 		y1 = (int32_t)MEJ_MAX(x0y0.y, MEJ_MAX(x1y0.y, MEJ_MAX(x0y1.y, x1y1.y)));
 
 		if ((*current_scissor) != NULL) {
-			int32_t cx0 = (*current_scissor)[0];
-			int32_t cy0 = (*current_scissor)[1];
-			int32_t cx1 = cx0 + (*current_scissor)[2] - 1;
-			int32_t cy1 = cy0 + (*current_scissor)[3] - 1;
+			int32_t cx0 = (*current_scissor)->x1;
+			int32_t cy0 = (*current_scissor)->y1;
+			int32_t cx1 = (*current_scissor)->x2;
+			int32_t cy1 = (*current_scissor)->y2;
 
 			if (x0 < cx0) {
 				x0 = cx0;
@@ -1802,8 +1926,12 @@ static bool _bvi_apply_scissor(const int32_t *scissor, const vg_transformation_m
 		}
 
 		if ((x0 <= x1) && (y0 <= y1)) {
-			vg_lite_enable_scissor();
-			vg_lite_set_scissor(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+			ui_rect_t new_scissor;
+			new_scissor.x1 = _bvi_bound_scissor_coordinate(x0);
+			new_scissor.y1 = _bvi_bound_scissor_coordinate(y0);
+			new_scissor.x2 = _bvi_bound_scissor_coordinate(x1);
+			new_scissor.y2 = _bvi_bound_scissor_coordinate(y1);
+			UI_VGLITE_set_scissor(&new_scissor);
 			*current_scissor = NULL; // have to restore the clip
 		} else {
 			// empty clip: nothing to restore and nothing to draw
@@ -1815,14 +1943,13 @@ static bool _bvi_apply_scissor(const int32_t *scissor, const vg_transformation_m
 	return draw;
 }
 
-static const int32_t * _bvi_restore_scissor(const int32_t *original_scissor, const int32_t *current_scissor) {
+static const ui_rect_t * _bvi_restore_scissor(const ui_rect_t *original_scissor, const ui_rect_t *current_scissor) {
 	if (original_scissor != current_scissor) {
 		// the scissor has been modified: restore the original one
 		if (NULL != original_scissor) {
-			vg_lite_enable_scissor();
-			vg_lite_set_scissor(original_scissor[0], original_scissor[1], original_scissor[2], original_scissor[3]);
+			UI_VGLITE_set_scissor(original_scissor);
 		} else {
-			vg_lite_disable_scissor();
+			UI_VGLITE_disable_scissor();
 		}
 	}
 	return original_scissor;
@@ -1926,26 +2053,18 @@ static jint _draw_raw_image(vg_drawing_t *drawing_data, draw_image_element targe
 
 	// create initial transformation with application's matrix
 	drawing_data->first_transformation.parent = NULL;
-	_store_matrix(&(drawing_data->first_transformation.matrix), (vg_transformation_matrix *)matrix);
+	// cppcheck-suppress [misra-c2012-11.3] a MicroVG matrix has the layout of a VGLite matrix
+	_store_matrix(&(drawing_data->first_transformation.matrix), (const vg_transformation_matrix *)matrix);
 	vg_transformation_t *p_render_transformation = &(drawing_data->first_transformation);
 
 #if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
 
-	int32_t original_scissor[4];
-	int32_t *p_original_scissor;
-	const int32_t *p_current_scissor;
-	if (0u != vg_lite_get_scissor(&p_original_scissor)) {
-		// p_original_scissor points to vglite scissor
-
-		// save vglite scissor in "original scissor"
-		original_scissor[0] = p_original_scissor[0];
-		original_scissor[1] = p_original_scissor[1];
-		original_scissor[2] = p_original_scissor[2];
-		original_scissor[3] = p_original_scissor[3];
-
-		// now p_original_scissor points to the local array
-		p_original_scissor = original_scissor;
-		p_current_scissor = original_scissor;
+	ui_rect_t original_scissor;
+	const ui_rect_t *p_original_scissor;
+	const ui_rect_t *p_current_scissor;
+	if (UI_VGLITE_get_scissor(&original_scissor)) {
+		p_original_scissor = &original_scissor;
+		p_current_scissor = &original_scissor;
 	} else {
 		// no current scissor
 		p_original_scissor = NULL;
@@ -1978,8 +2097,7 @@ static jint _draw_raw_image(vg_drawing_t *drawing_data, draw_image_element targe
 				p_render_transformation->parent = parent_transformation;
 
 				// concatenate first transformation with new operation transformation
-				LLVG_MATRIX_IMPL_concatenate(MAP_NATIVE_MATRIX(&(p_render_transformation->matrix)),
-				                             MAP_NATIVE_MATRIX(&(op->matrix)));
+				LLVG_MATRIX_IMPL_concatenate(MAP_NATIVE_MATRIX(&(p_render_transformation->matrix)), op->matrix);
 			} else {
 				ret = LLVG_OUT_OF_MEMORY;
 				// Cannot apply a new transformation: keep the current one.
@@ -2015,31 +2133,31 @@ static jint _draw_raw_image(vg_drawing_t *drawing_data, draw_image_element targe
 				p_render_transformation->parent = parent_transformation;
 
 				float *mapped_matrix = MAP_NATIVE_MATRIX(&(p_render_transformation->matrix));
-				// cppcheck-suppress [misra-c2012-18.4] points after the operation
-				const void *animations_offset = ((const uint8_t *)op) + sizeof(vg_block_group_animation_t);
+				const void *animations_offset = &((const uint8_t *)op)[sizeof(vg_block_group_animation_t)];
 
 				if (animate) {
-					// cppcheck-suppress [misra-c2012-11.5] animations_offset points on a vg_animation_translate_t for
-					// sure
+					// cppcheck-suppress-begin [misra-c2012-11.5] the animations follow their block in the image
 					animations_offset = _apply_group_animations_translate(mapped_matrix, elapsed_time,
 					                                                      (const vg_animation_translate_t *)
 					                                                      animations_offset, op->nb_translates,
 					                                                      drawing_data->memory_offset);
-					// cppcheck-suppress [misra-c2012-11.5] animations_offset points on a vg_animation_translate_xy_t
-					// for sure
+					// cppcheck-suppress-end [misra-c2012-11.5]
+					// cppcheck-suppress-begin [misra-c2012-11.5] the animations follow their block in the image
 					animations_offset = _apply_group_animations_translate_xy(mapped_matrix, elapsed_time,
 					                                                         (const vg_animation_translate_xy_t *)
 					                                                         animations_offset, op->nb_translates_xy,
 					                                                         drawing_data->memory_offset);
+					// cppcheck-suppress-end [misra-c2012-11.5]
 				}
 
 				LLVG_MATRIX_IMPL_translate(mapped_matrix, op->translate_x, op->translate_y);
 
 				if (animate) {
-					// cppcheck-suppress [misra-c2012-11.5] animations_offset points on a vg_animation_rotate_t for sure
+					// cppcheck-suppress-begin [misra-c2012-11.5] the animations follow their block in the image
 					animations_offset = _apply_group_animations_rotate(mapped_matrix, elapsed_time,
 					                                                   (const vg_animation_rotate_t *)animations_offset,
 					                                                   op->nb_rotates, drawing_data->memory_offset);
+					// cppcheck-suppress-end [misra-c2012-11.5]
 				}
 
 				LLVG_MATRIX_IMPL_translate(mapped_matrix, op->pivot_x, op->pivot_y);
@@ -2047,11 +2165,12 @@ static jint _draw_raw_image(vg_drawing_t *drawing_data, draw_image_element targe
 				LLVG_MATRIX_IMPL_translate(mapped_matrix, -op->pivot_x, -op->pivot_y);
 
 				if (animate) {
-					// cppcheck-suppress [misra-c2012-11.5] animations_offset points on a vg_animation_scale_t for sure
+					// cppcheck-suppress-begin [misra-c2012-11.5] the animations follow their block in the image
 					/*animations_offset =*/ (void)_apply_group_animations_scale(mapped_matrix, elapsed_time,
 					                                                            (const vg_animation_scale_t *)
 					                                                            animations_offset, op->nb_scales,
 					                                                            drawing_data->memory_offset);
+					// cppcheck-suppress-end [misra-c2012-11.5]
 				}
 
 				LLVG_MATRIX_IMPL_translate(mapped_matrix, op->pivot_x, op->pivot_y);
@@ -2070,31 +2189,33 @@ static jint _draw_raw_image(vg_drawing_t *drawing_data, draw_image_element targe
 		{
 			// cppcheck-suppress [misra-c2012-11.3] block is a vg_block_animate_color_t for sure
 			const vg_block_animate_color_t *op = (const vg_block_animate_color_t *)block;
-			// cppcheck-suppress [misra-c2012-18.4] points after the operation
-			const void *animations_offset = ((const uint8_t *)op) + sizeof(vg_block_animate_color_t);
+			const void *animations_offset = &((const uint8_t *)op)[sizeof(vg_block_animate_color_t)];
 
 			// update color & alpha
 			uint32_t color = op->header.color;
 			uint8_t color_alpha = COLOR_GET_CHANNEL(color, ARGB8888, ALPHA);
-			// cppcheck-suppress [misra-c2012-11.5] animations_offset points on a vg_animation_color_t for sure
+			// cppcheck-suppress-begin [misra-c2012-11.5] the animations follow their block in the image
 			animations_offset = _apply_path_animations_color(&color, elapsed_time,
 			                                                 (const vg_animation_color_t *)animations_offset,
 			                                                 op->nb_colors, drawing_data->memory_offset);
-			// cppcheck-suppress [misra-c2012-11.5] animations_offset points on a vg_animation_alpha_t for sure
+			// cppcheck-suppress-end [misra-c2012-11.5]
+			// cppcheck-suppress-begin [misra-c2012-11.5] the animations follow their block in the image
 			animations_offset = _apply_path_animations_alpha(&color_alpha, elapsed_time,
 			                                                 (const vg_animation_alpha_t *)animations_offset,
 			                                                 op->nb_alphas, drawing_data->memory_offset);
-			color |= (color_alpha << COLOR_ARGB8888_ALPHA_OFFSET);
+			// cppcheck-suppress-end [misra-c2012-11.5]
+			color |= ((uint32_t)color_alpha << COLOR_ARGB8888_ALPHA_OFFSET);
 			color = _prepare_render_color(color, alpha, color_matrix);
 
 			// prepare & animate the path
 			jint error;
 			const vg_path_desc_t *animated_path = get_path_addr(op->header.path.desc, drawing_data->memory_offset);
-			// cppcheck-suppress [misra-c2012-11.5] animations_offset points on a vg_animation_path_data_t for sure
+			// cppcheck-suppress-begin [misra-c2012-11.5] the animations follow their block in the image
 			const uint8_t *command_buffer = _animate_render_path(animated_path, elapsed_time,
 			                                                     (const vg_animation_path_data_t *)animations_offset,
 			                                                     op->nb_path_datas, drawing_data->memory_offset,
 			                                                     &error);
+			// cppcheck-suppress-end [misra-c2012-11.5]
 			if (LLVG_SUCCESS != error) {
 				ret = error;
 			} else {
@@ -2116,17 +2237,17 @@ static jint _draw_raw_image(vg_drawing_t *drawing_data, draw_image_element targe
 		{
 			// cppcheck-suppress [misra-c2012-11.3] block is a vg_block_animate_gradient_t for sure
 			const vg_block_animate_gradient_t *op = (const vg_block_animate_gradient_t *)block;
-			// cppcheck-suppress [misra-c2012-18.4] points after the operation
-			const void *animations_offset = ((const uint8_t *)op) + sizeof(vg_block_animate_gradient_t);
+			const void *animations_offset = &((const uint8_t *)op)[sizeof(vg_block_animate_gradient_t)];
 
 			uint32_t alpha_to_apply = alpha;
 			if ((uint8_t)0 < op->nb_alphas) {
 				// update alpha
 				uint8_t alpha_anim = (uint8_t)0xff;
-				// cppcheck-suppress [misra-c2012-11.5] animations_offset points on a vg_animation_alpha_t for sure
+				// cppcheck-suppress-begin [misra-c2012-11.5] the animations follow their block in the image
 				animations_offset = _apply_path_animations_alpha(&alpha_anim, elapsed_time,
 				                                                 (const vg_animation_alpha_t *)animations_offset,
 				                                                 op->nb_alphas, drawing_data->memory_offset);
+				// cppcheck-suppress-end [misra-c2012-11.5]
 				alpha_to_apply *= alpha_anim;
 				alpha_to_apply /= 255;
 			}
@@ -2134,20 +2255,24 @@ static jint _draw_raw_image(vg_drawing_t *drawing_data, draw_image_element targe
 			// prepare & animate the path
 			jint error;
 			const vg_path_desc_t *animated_path = get_path_addr(op->header.path.desc, drawing_data->memory_offset);
-			// cppcheck-suppress [misra-c2012-11.5] animations_offset points on a vg_animation_path_data_t for sure
+			// cppcheck-suppress-begin [misra-c2012-11.5] the animations follow their block in the image
 			const uint8_t *command_buffer = _animate_render_path(animated_path, elapsed_time,
 			                                                     (const vg_animation_path_data_t *)animations_offset,
 			                                                     op->nb_path_datas, drawing_data->memory_offset,
 			                                                     &error);
+			// cppcheck-suppress-end [misra-c2012-11.5]
 			if (LLVG_SUCCESS != error) {
 				ret = error;
 			} else {
 				// prepare the gradient
-				bool is_new_gradient = _prepare_render_gradient(drawing_data, &(op->header), alpha_to_apply,
-				                                                color_matrix, &(p_render_transformation->matrix));
+				bool is_new_gradient;
+				error = _prepare_render_gradient(drawing_data, &(op->header), alpha_to_apply, color_matrix,
+				                                 &(p_render_transformation->matrix), &is_new_gradient);
 
-				error = _draw_animated_gradient(animated_path, target, &(p_render_transformation->matrix),
-				                                op->header.path.fill_rule, is_new_gradient);
+				if (LLVG_SUCCESS == error) {
+					error = _draw_animated_gradient(animated_path, target, &(p_render_transformation->matrix),
+					                                op->header.path.fill_rule, is_new_gradient);
+				}
 				if (LLVG_SUCCESS != error) {
 					ret = error;
 				}
@@ -2166,7 +2291,8 @@ static jint _draw_raw_image(vg_drawing_t *drawing_data, draw_image_element targe
 			const vg_block_color_t *op = (const vg_block_color_t *)block;
 			const vg_path_desc_t *desc = get_path_addr(op->path.desc, drawing_data->memory_offset);
 			uint32_t color = _prepare_render_color(op->color, alpha, color_matrix);
-			jint error = _draw_render_path(desc, target, &(p_render_transformation->matrix), &(op->path), color);
+			jint error = _draw_render_path(desc, target, &(p_render_transformation->matrix), &(op->path), color,
+			                               VG_LITE_BLEND_SRC_OVER);
 			if (LLVG_SUCCESS != error) {
 				ret = error;
 			}
@@ -2179,7 +2305,8 @@ static jint _draw_raw_image(vg_drawing_t *drawing_data, draw_image_element targe
 		{
 			// apply same deformation on path and gradient
 			jint error = _manage_block_gradient(drawing_data, target, block, &(p_render_transformation->matrix), alpha,
-			                                    color_matrix, &(p_render_transformation->matrix));
+			                                    color_matrix, &(p_render_transformation->matrix),
+			                                    VG_LITE_BLEND_SRC_OVER);
 			if (LLVG_SUCCESS != error) {
 				ret = error;
 			}
@@ -2195,7 +2322,7 @@ static jint _draw_raw_image(vg_drawing_t *drawing_data, draw_image_element targe
 			// cppcheck-suppress [misra-c2012-11.3] block is a vg_block_bvi_color_t for sure
 			const vg_block_bvi_color_t *op = (const vg_block_bvi_color_t *)block;
 
-			if (_bvi_apply_scissor(op->scissor, &(p_render_transformation->matrix), &p_current_scissor)) {
+			if (_bvi_apply_scissor(&(op->scissor), &(p_render_transformation->matrix), &p_current_scissor)) {
 				// concatenate first transformation with new operation transformation
 				vg_transformation_matrix temp;
 				LLVG_MATRIX_IMPL_multiply(MAP_NATIVE_MATRIX(&temp),
@@ -2204,7 +2331,8 @@ static jint _draw_raw_image(vg_drawing_t *drawing_data, draw_image_element targe
 
 				const vg_path_desc_t *desc = get_path_addr(op->header.path.desc, drawing_data->memory_offset);
 				uint32_t color = _prepare_render_color(op->header.color, alpha, color_matrix);
-				jint error = _draw_render_path(desc, target, &temp, &(op->header.path), color);
+				jint error = _draw_render_path(desc, target, &temp, &(op->header.path), color,
+				                               VG_VGLITE_HELPER_get_blend((jint)op->header.path.blend));
 				if (LLVG_SUCCESS != error) {
 					ret = error;
 				}
@@ -2222,7 +2350,7 @@ static jint _draw_raw_image(vg_drawing_t *drawing_data, draw_image_element targe
 			// cppcheck-suppress [misra-c2012-11.3] block is a vg_block_bvi_gradient_t for sure
 			const vg_block_bvi_gradient_t *op = (const vg_block_bvi_gradient_t *)block;
 
-			if (_bvi_apply_scissor(op->scissor, &(p_render_transformation->matrix), &p_current_scissor)) {
+			if (_bvi_apply_scissor(&(op->scissor), &(p_render_transformation->matrix), &p_current_scissor)) {
 				// concatenate first transformation with new operation transformation
 				vg_transformation_matrix temp;
 				LLVG_MATRIX_IMPL_multiply(MAP_NATIVE_MATRIX(&temp),
@@ -2231,7 +2359,8 @@ static jint _draw_raw_image(vg_drawing_t *drawing_data, draw_image_element targe
 
 				// do not apply same deformation on path and gradient (gradient already "has" the path's deformation)
 				jint error = _manage_block_gradient(drawing_data, target, block, &temp, alpha, color_matrix,
-				                                    &(p_render_transformation->matrix));
+				                                    &(p_render_transformation->matrix),
+				                                    VG_VGLITE_HELPER_get_blend((jint)op->header.path.blend));
 				if (LLVG_SUCCESS != error) {
 					ret = error;
 				}
@@ -2249,17 +2378,18 @@ static jint _draw_raw_image(vg_drawing_t *drawing_data, draw_image_element targe
 			// cppcheck-suppress [misra-c2012-11.3] block is a vg_block_bvi_image_t for sure
 			const vg_block_bvi_image_t *op = (const vg_block_bvi_image_t *)block;
 
-			if (_bvi_apply_scissor(op->scissor, &(p_render_transformation->matrix), &p_current_scissor)) {
+			if (_bvi_apply_scissor(&(op->scissor), &(p_render_transformation->matrix), &p_current_scissor)) {
 				_get_image_parameters(op->image, &raw_in_bvi_drawing_data);
 
 				// retrieve elapsed time
 				jlong elapsedTime_msb = op->elapsed_msb;
 				jlong elapsedTime_lsb = op->elapsed_lsb;
 				elapsedTime_msb <<= 32;
-				elapsedTime_lsb &= 0xfffffffful;
+				elapsedTime_lsb &= ELAPSED_HALF_MASK;
 				jlong raw_elapsed_time = (elapsedTime_msb | elapsedTime_lsb);
 
 				// merge operation's color matrix with global color matrix
+				// cppcheck-suppress [misra-c2012-11.8] _combine_color_matrices() reads the matrix of the operation only
 				float *image_color_matrix = (1u == op->flags) ? (float *)op->color_matrix : NULL;
 				// cppcheck-suppress [misra-c2012-11.8] allow cast to float*
 				image_color_matrix = _combine_color_matrices(image_color_matrix, (float *)color_matrix);
@@ -2273,7 +2403,7 @@ static jint _draw_raw_image(vg_drawing_t *drawing_data, draw_image_element targe
 				vg_transformation_matrix temp;
 				LLVG_MATRIX_IMPL_multiply(MAP_NATIVE_MATRIX(&temp),
 				                          MAP_NATIVE_MATRIX(&(p_render_transformation->matrix)),
-				                          MAP_NATIVE_MATRIX(&(op->matrix)));
+				                          op->matrix);
 
 				// cppcheck-suppress [misra-c2012-17.2] only one level of recursion
 				jint error = _draw_raw_image(&raw_in_bvi_drawing_data, target, MAP_NATIVE_MATRIX(&temp), image_alpha,
@@ -2294,7 +2424,7 @@ static jint _draw_raw_image(vg_drawing_t *drawing_data, draw_image_element targe
 #endif // #if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
 
 		default:
-			VG_LOG_ERROR("unknown operation: %d", block->kind);
+			VG_VGLITE_LOG_ERROR("unknown operation: %d", block->kind);
 			ret = LLVG_DATA_INVALID;
 			done = true;
 			break;
@@ -2343,8 +2473,7 @@ static void _derive_raw_image(vg_drawing_t *drawing_data, const float color_matr
 		{
 			// cppcheck-suppress [misra-c2012-11.3] block is a vg_block_animate_color_t for sure
 			vg_block_animate_color_t *op = (vg_block_animate_color_t *)block;
-			// cppcheck-suppress [misra-c2012-18.4] points after the operation
-			void *animations_offset = ((uint8_t *)op) + sizeof(vg_block_animate_color_t);
+			void *animations_offset = &((uint8_t *)op)[sizeof(vg_block_animate_color_t)];
 			op->header.color = _filter_color(op->header.color, color_matrix);
 			// cppcheck-suppress [misra-c2012-11.5] animations_offset points on a vg_animation_color_t for sure
 			animations_offset = _derive_path_animations_color((vg_animation_color_t *)animations_offset, op->nb_colors,
@@ -2360,6 +2489,7 @@ static void _derive_raw_image(vg_drawing_t *drawing_data, const float color_matr
 		{
 			// cppcheck-suppress [misra-c2012-11.3] block is a vg_block_animate_gradient_t for sure
 			const vg_block_animate_gradient_t *op = (const vg_block_animate_gradient_t *)block;
+			// cppcheck-suppress [misra-c2012-11.4] the image offset applies to the gradient address as an integer
 			vg_gradient *gradient = (vg_gradient *)offset_address((uintptr_t)op->header.gradient,
 			                                                      drawing_data->memory_offset);
 			_filter_gradient(gradient, color_matrix);
@@ -2380,6 +2510,7 @@ static void _derive_raw_image(vg_drawing_t *drawing_data, const float color_matr
 		{
 			// cppcheck-suppress [misra-c2012-11.3] block is a vg_block_gradient_t for sure
 			const vg_block_gradient_t *op = (const vg_block_gradient_t *)block;
+			// cppcheck-suppress [misra-c2012-11.4] the image offset applies to the gradient address as an integer
 			vg_gradient *gradient = (vg_gradient *)offset_address((uintptr_t)op->gradient, drawing_data->memory_offset);
 			_filter_gradient(gradient, color_matrix);
 			block = _go_to_next_block(block, sizeof(vg_block_gradient_t));
@@ -2396,7 +2527,8 @@ static void _derive_raw_image(vg_drawing_t *drawing_data, const float color_matr
 #endif // #if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
 
 		default:
-			VG_LOG_ERROR("unknown operation: %d", block->kind);
+			// a RAW image holds RAW blocks only
+			assert(false);
 			done = true;
 			break;
 		}
@@ -2426,6 +2558,7 @@ static void _register_filtered_image_description(void *resource, char *buffer, u
  */
 static inline bool _is_raw_image(const void *image) {
 	static const uint8_t signature[] = { 'M', 'E', 'J', '_', 'M', 'V', 'G', LLVG_RAW_VERSION };
+	// cppcheck-suppress [misra-c2012-11.5] a RAW image starts with the bytes of its signature
 	return 0 == memcmp((const uint8_t *)image, signature, sizeof(signature));
 }
 
@@ -2436,8 +2569,8 @@ static inline bool _is_raw_image(const void *image) {
  *
  * @return LLVG_SUCCESS on success, LLVG_DATA_INVALID otherwise
  */
-static jint _check_image(uint8_t *buffer) {
-	return _is_raw_image((const void *)buffer) ? LLVG_SUCCESS : LLVG_DATA_INVALID;
+static jint _check_image(const void *buffer) {
+	return _is_raw_image(buffer) ? LLVG_SUCCESS : LLVG_DATA_INVALID;
 }
 
 /*
@@ -2455,14 +2588,14 @@ static jint _get_internal_image(char *path, SNIX_resource *resource, uint8_t *ex
 	int32_t sni_ret = SNIX_get_resource(path, resource);
 	if (sni_ret >= 0) {
 		*extra_flags |= FLAG_TYPE_DIRECT;
-		result = _check_image((uint8_t *)resource->data);
+		result = _check_image(resource->data);
 	} else {
 		result = LLVG_DATA_INVALID_PATH;
 	}
 	return result;
 }
 
-#if VG_FEATURE_RAW_EXTERNAL
+#if defined VG_FEATURE_EXTERNAL_RESOURCES && (VG_FEATURE_EXTERNAL_RESOURCES == 1)
 
 static void _register_external_image_description(void *resource, char *buffer, uint32_t bufferLength) {
 	(void)resource;
@@ -2484,10 +2617,11 @@ static jint _get_external_image(RES_ID resource_id, SNIX_resource *resource, uin
 	int32_t base_address = LLEXT_RES_getBaseAddress(resource_id);
 	if (-1 != base_address) {
 		// the resource is located in a byte-addressable memory area
+		// cppcheck-suppress [misra-c2012-11.6] base_address is an address
 		resource->data = (void *)base_address;
 		resource->size = (uint32_t)LLEXT_RES_available(resource_id);
 		*extra_flags |= FLAG_TYPE_DIRECT;
-		result = _check_image((uint8_t *)resource->data);
+		result = _check_image(resource->data);
 	} else {
 		// resource cannot be read: consider it as not available
 		result = LLVG_DATA_INVALID_PATH;
@@ -2526,51 +2660,47 @@ static jint _read_external_image(RES_ID resource_id, uint32_t size, uint8_t *des
  * Fully fills the SNI resource on success (address and size).
  *
  * @param[in] resource_id The resource to check
- * @param[in] microvg_image The receiver
  * @param[in] allocation_allowed True if the caller allows to copy the resource in the image heap
  * @param[out] resource The resource to fill
  * @param[out] extra_flags The flag(s) to store in the final MicroVG image
  *
  * @return LLVG_SUCCESS on success, any other value on a failure.
  */
-static jint _load_external_image(RES_ID resource_id, MICROVG_Image *microvg_image, bool allocation_allowed,
-                                 SNIX_resource *resource, uint8_t *extra_flags) {
-	jint result;
-	uint32_t size;
-	uint8_t *destination;
+static jint _load_external_image(RES_ID resource_id, bool allocation_allowed, SNIX_resource *resource,
+                                 uint8_t *extra_flags) {
+	jint result = LLVG_DATA_INVALID_PATH;
 
 	if (!allocation_allowed) {
 		// no allowed to allocate, resource cannot be read: consider it as not available
 		result = LLVG_DATA_INVALID_PATH;
-		goto end;
-	}
-
-	size = (uint32_t)LLEXT_RES_available(resource_id);
-	destination = LLUI_DISPLAY_IMPL_imageHeapAllocate(size);
-	if (NULL == destination) {
-		// cannot allocate
-		result = LLVG_OUT_OF_MEMORY;
-		goto end;
-	}
-
-	result = _read_external_image(resource_id, size, destination);
-
-	if (LLVG_SUCCESS == result) {
-		// file has been copied in the image heap
-		resource->data = (void *)destination;
-		resource->size = size;
-		*extra_flags |= FLAG_TYPE_HEAP;
-		_tag_image_in_ram((vector_image_t *)destination);
-		int32_t registered = SNI_registerResource((void *)destination,
-		                                          (SNI_closeFunction) & _free_registered_image_in_heap,
-		                                          _register_external_image_description);
-		assert(SNI_OK == registered);
 	} else {
-		// error during reading: free the heap (keep "result" as error code)
-		LLUI_DISPLAY_IMPL_imageHeapFree(destination);
+		uint32_t size = (uint32_t)LLEXT_RES_available(resource_id);
+		uint8_t *destination = LLUI_DISPLAY_IMPL_imageHeapAllocate(size);
+		if (NULL == destination) {
+			// cannot allocate
+			result = LLVG_OUT_OF_MEMORY;
+		} else {
+			result = _read_external_image(resource_id, size, destination);
+
+			if (LLVG_SUCCESS == result) {
+				// file has been copied in the image heap
+				resource->data = (void *)destination;
+				resource->size = size;
+				*extra_flags |= FLAG_TYPE_HEAP;
+				// cppcheck-suppress [misra-c2012-11.3] the image heap holds a copy of the image
+				_tag_image_in_ram((vector_image_t *)destination);
+				int32_t registered = SNI_registerResource((void *)destination,
+				                                          (SNI_closeFunction) & _free_registered_image_in_heap,
+				                                          _register_external_image_description);
+				assert(SNI_OK == registered);
+				(void)registered;
+			} else {
+				// error during reading: free the heap (keep "result" as error code)
+				LLUI_DISPLAY_IMPL_imageHeapFree(destination);
+			}
+		}
 	}
 
-end:
 	return result;
 }
 
@@ -2585,50 +2715,52 @@ end:
  * In the latter case, the caller is responsible for properly deallocating the memory.
  *
  * @param[in] path The resource path to look for
- * @param[in] microvg_image The receiver
  * @param[in] allocation_allowed True if the caller allows to copy the resource in the image heap
  * @param[out] resource The resource to fill
  * @param[out] extra_flags The flag(s) to store in the final MicroVG image
  *
  * @return LLVG_SUCCESS on a successful loading, any other value on a failure.
  */
-static jint _open_external_image(char *path, MICROVG_Image *microvg_image, bool allocation_allowed,
-                                 SNIX_resource *resource, uint8_t *extra_flags) {
-	jint result;
+static jint _open_external_image(char *path, bool allocation_allowed, SNIX_resource *resource,
+                                 uint8_t *extra_flags) {
+	jint result = LLVG_DATA_INVALID_PATH;
 
 	// ignore the leading '/' in the path.
-	char const *image_external_path = path + 1;
+	char const *image_external_path = &path[1];
 
 	RES_ID resource_id = LLEXT_RES_open(image_external_path);
 	if (0 > resource_id) {
 		// resource does not exist
 		result = LLVG_DATA_INVALID_PATH;
-		goto end;
+	} else {
+		// try to "get" an external image (no loading)
+		result = _get_external_image(resource_id, resource, extra_flags);
+		bool in_place = (LLVG_SUCCESS == result);
+
+		if (LLVG_DATA_INVALID_PATH == result) {
+			// try to load an external image
+			result = _load_external_image(resource_id, allocation_allowed, resource, extra_flags);
+		}
+
+		// in all cases (error or not), the resource has to be closed
+		int32_t closed = LLEXT_RES_close(resource_id);
+		if (in_place && (LLEXT_RES_OK != closed)) {
+			// the image is read at the address of the resource: a resource that cannot be closed is refused
+			result = LLVG_DATA_INVALID_PATH;
+		}
+		// else: a loaded image is a copy, which no longer depends on the resource
 	}
 
-	// try to "get" an external image (no loading)
-	result = _get_external_image(resource_id, resource, extra_flags);
-
-	if (LLVG_DATA_INVALID_PATH == result) {
-		// try to load an external image
-		result = _load_external_image(resource_id, microvg_image, allocation_allowed, resource, extra_flags);
-	}
-
-	// in all cases (error or not), the resource has to be closed
-	LLEXT_RES_close(resource_id);
-
-end:
 	return result;
 }
 
-#endif // VG_FEATURE_RAW_EXTERNAL
+#endif // VG_FEATURE_EXTERNAL_RESOURCES
 
-// cppcheck-suppress [misra-c2012-2.7] analyzer issue: this parameter is useless when VG_FEATURE_RAW_EXTERNAL is set
 static jint _open_image(char *path, jint path_length, MICROVG_Image *microvg_image, bool allocation_allowed) {
 	(void)path_length;
-#ifndef VG_FEATURE_RAW_EXTERNAL
+#if !defined VG_FEATURE_EXTERNAL_RESOURCES || (VG_FEATURE_EXTERNAL_RESOURCES != 1)
 	(void)allocation_allowed;
-#endif // VG_FEATURE_RAW_EXTERNAL
+#endif // VG_FEATURE_EXTERNAL_RESOURCES
 
 	SNIX_resource resource;
 	uint8_t extra_flags = 0;
@@ -2636,12 +2768,12 @@ static jint _open_image(char *path, jint path_length, MICROVG_Image *microvg_ima
 	// try to get an internal image
 	jint result = _get_internal_image(path, &resource, &extra_flags);
 
-#if VG_FEATURE_RAW_EXTERNAL
+#if defined VG_FEATURE_EXTERNAL_RESOURCES && (VG_FEATURE_EXTERNAL_RESOURCES == 1)
 	if (LLVG_DATA_INVALID_PATH == result) {
 		// try to get or load an external image
-		result = _open_external_image(path, microvg_image, allocation_allowed, &resource, &extra_flags);
+		result = _open_external_image(path, allocation_allowed, &resource, &extra_flags);
 	}
-#endif // VG_FEATURE_RAW_EXTERNAL
+#endif // VG_FEATURE_EXTERNAL_RESOURCES
 
 	if (LLVG_SUCCESS == result) {
 		// cppcheck-suppress [misra-c2012-11.5] resource is a vector image for sure
@@ -2664,26 +2796,11 @@ static jint _open_image(char *path, jint path_length, MICROVG_Image *microvg_ima
 
 #if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
 
-/*
- * Only called when killing a KF feature (automatic SNI resource management): have
- * to wait the end of GPU before closing the image.
- */
-static void _free_registered_buffered_image(void *resource) {
-	// ensure GPU is not working in our image...
-	LLUI_DISPLAY_waitAsynchronousDrawingEnd();
-	// ... and close it
-	_bvi_clear_blocks((vector_buffered_image_t *)resource);
-}
-
-static void _register_buffered_image_description(void *resource, char *buffer, uint32_t bufferLength) {
-	(void)resource;
-	REGISTERDESC("BufferedVectorImage", buffer, bufferLength);
-}
-
 void VG_BVI_VGLITE_initialize(void) {
 	// prepare the gradient used by all draw_gradient
-	(void)memset(&(render_gradient), 0, sizeof(vg_gradient));
+	(void)memset(&(render_gradient), 0, sizeof(render_gradient));
 	(void)vg_lite_init_grad(&(render_gradient)); // always success
+	render_gradient_loaded = false;
 	render_gradient.image.format = VG_LITE_RGBA8888; // fix color format
 }
 
@@ -2737,7 +2854,7 @@ jint VG_BVI_VGLITE_add_draw_path(
 		op->header.path.blend = VG_VGLITE_HELPER_get_microvg_blend(blend);
 		op->header.path.desc = _bvi_store_native_path(path);
 		op->header.color = (uint32_t)color;
-		_bvi_save_current_native_scissor(op->scissor);
+		_bvi_save_current_native_scissor(&(op->scissor));
 		_store_matrix(&(op->path_deformation), matrix);
 
 		// cppcheck-suppress [misra-c2012-11.3] operation is a vg_block_t
@@ -2752,7 +2869,7 @@ jint VG_BVI_VGLITE_add_draw_gradient(
 	const vg_lite_path_t *path,
 	vg_lite_fill_t fill_rule,
 	const vg_transformation_matrix *matrix,
-	const vg_gradient *grad,
+	const vg_lite_linear_gradient_t *grad,
 	vg_lite_blend_t blend) {
 	// cppcheck-suppress [misra-c2012-11.3] block is a vg_block_bvi_gradient_t for sure
 	vg_block_bvi_gradient_t *op = (vg_block_bvi_gradient_t *)_alloc_data(sizeof(vg_block_bvi_gradient_t));
@@ -2766,24 +2883,35 @@ jint VG_BVI_VGLITE_add_draw_gradient(
 		op->header.path.blend = VG_VGLITE_HELPER_get_microvg_blend(blend);
 		op->header.path.desc = _bvi_store_native_path(path);
 
-		if ((NULL != image->last_stored_gradient) && (0 == memcmp(grad, image->last_stored_gradient,
-		                                                          GRADIENT_COPY_SIZE))) {
+		// the BufferedVectorImage stores the gradient of a vector image, not the VGLite gradient
+		vg_gradient grad_data;
+		_to_vg_gradient(&grad_data, grad);
+
+		// cppcheck-suppress [misra-c2012-21.16] the bytes of two gradients tell whether they are the same
+		if ((NULL != image->last_stored_gradient) && (0 == memcmp(&grad_data, image->last_stored_gradient,
+		                                                          sizeof(vg_gradient)))) {
 			// the both gradient operations use the same gradient
 			// -> second operation can link the gradient of first operation
 			op->header.gradient = image->last_stored_gradient;
 			op->shared_gradient = true; // do not free it!
 		} else {
-			op->header.gradient = _bvi_store_native_gradient(grad);
+			op->header.gradient = _bvi_store_native_gradient(&grad_data);
 			op->shared_gradient = false; // have to free it
 			image->last_stored_gradient = op->header.gradient;
 		}
 
-		_bvi_save_current_native_scissor(op->scissor);
+		_bvi_save_current_native_scissor(&(op->scissor));
 		_store_matrix(&(op->path_deformation), matrix);
 
+		bool failed = (NULL == op->header.path.desc) || (NULL == op->header.gradient);
+		if (failed && !op->shared_gradient) {
+			// The failed operation frees its own gradient below, so it can no longer be shared: a later identical
+			// gradient would otherwise be compared against freed memory.
+			image->last_stored_gradient = NULL;
+		}
+
 		// cppcheck-suppress [misra-c2012-11.3] operation is a vg_block_t
-		ret = _bvi_link_operations(image, (vg_block_t *)op, &(op->next),
-		                           ((NULL == op->header.path.desc) || (NULL == op->header.gradient)));
+		ret = _bvi_link_operations(image, (vg_block_t *)op, &(op->next), failed);
 	}
 
 	return ret;
@@ -2818,7 +2946,7 @@ jint VG_BVI_VGLITE_add_draw_image(void *target, const MICROVG_Image *res, const 
 		 * the gradient data) but will not be updated.
 		 * A simple solution consists to ensure that next gradient comparison will fail.
 		 */
-		(void)memset(&render_gradient, 0u, GRADIENT_CMP_SIZE);
+		render_gradient_loaded = false;
 	}
 
 	return ret;
@@ -2830,10 +2958,6 @@ void LLVG_BVI_IMPL_map_context(MICROUI_Image *ui, MICROVG_Image *vg) {
 	vg->width = (float)ui->width;
 	vg->height = (float)ui->height;
 	vg->flags = FLAG_TYPE_BUFFERED;
-
-	int32_t registered = SNI_registerResource((void *)vg->data, (SNI_closeFunction) & _free_registered_buffered_image,
-	                                          &_register_buffered_image_description);
-	assert(SNI_OK == registered);
 }
 
 void LLVG_BVI_IMPL_clear(MICROUI_GraphicsContext *gc) {
@@ -2851,7 +2975,7 @@ void LLVG_BVI_IMPL_clear(MICROUI_GraphicsContext *gc) {
 // -----------------------------------------------------------------------------
 
 bool VG_DRAWING_image_is_closed(const MICROVG_Image *image) {
-	return (NULL == image) || (NULL == image->data) || (0u >= image->size);
+	return (NULL == image) || (NULL == image->data) || (0u == image->size);
 }
 
 void VG_DRAWING_get_image_size(const MICROVG_Image *image, float *width, float *height) {
@@ -2865,11 +2989,11 @@ void VG_DRAWING_get_image_size(const MICROVG_Image *image, float *width, float *
 // Java library natives
 // -----------------------------------------------------------------------------
 
-jint Java_ej_microvg_VectorGraphicsNatives_getImage(char *path, jint path_length, MICROVG_Image *microvg_image) {
+jint LLVG_IMAGE_IMPL_get_image(char *path, jint path_length, MICROVG_Image *microvg_image) {
 	return _open_image(path, path_length, microvg_image, false);
 }
 
-jint Java_ej_microvg_VectorGraphicsNatives_loadImage(char *path, jint path_length, MICROVG_Image *microvg_image) {
+jint LLVG_IMAGE_IMPL_load_image(char *path, jint path_length, MICROVG_Image *microvg_image) {
 	return _open_image(path, path_length, microvg_image, true);
 }
 
@@ -2883,8 +3007,7 @@ jint VG_DRAWING_VGLITE_draw_image(draw_image_element drawer, const MICROVG_Image
 	return error;
 }
 
-jint Java_ej_microvg_VectorGraphicsNatives_createImage(MICROVG_Image *source, MICROVG_Image *dest,
-                                                       const float color_matrix[]) {
+jint LLVG_IMAGE_IMPL_create_image(MICROVG_Image *source, MICROVG_Image *dest, const float color_matrix[]) {
 	// cppcheck-suppress [misra-c2012-11.5] source is a vector image for sure
 	vector_image_t *image = (vector_image_t *)source->data;
 
@@ -2915,6 +3038,7 @@ jint Java_ej_microvg_VectorGraphicsNatives_createImage(MICROVG_Image *source, MI
 		                                          (SNI_closeFunction) & _free_registered_image_in_heap,
 		                                          &_register_filtered_image_description);
 		assert(SNI_OK == registered);
+		(void)registered;
 
 		ret = LLVG_SUCCESS;
 	} else {
@@ -2924,7 +3048,7 @@ jint Java_ej_microvg_VectorGraphicsNatives_createImage(MICROVG_Image *source, MI
 	return ret;
 }
 
-void Java_ej_microvg_VectorGraphicsNatives_closeImage(MICROVG_Image *res) {
+void LLVG_IMAGE_IMPL_close_image(MICROVG_Image *res) {
 	if (!VG_DRAWING_image_is_closed(res)) {
 		switch (res->flags & FLAG_TYPE_MASK) {
 		default:
@@ -2939,6 +3063,7 @@ void Java_ej_microvg_VectorGraphicsNatives_closeImage(MICROVG_Image *res) {
 			int32_t unregistered = SNI_unregisterResource((void *)res->data,
 			                                              (SNI_closeFunction) & _free_registered_image_in_heap);
 			assert(SNI_OK == unregistered);
+			(void)unregistered;
 			// cppcheck-suppress [misra-c2012-11.5] cast the resource in a u8 address
 			LLUI_DISPLAY_IMPL_imageHeapFree((uint8_t *)res->data);
 			break;
@@ -2947,12 +3072,7 @@ void Java_ej_microvg_VectorGraphicsNatives_closeImage(MICROVG_Image *res) {
 #if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
 		case FLAG_TYPE_BUFFERED:
 		{
-			// have to unregister and clear the linked list (also done in VG_BVI_NEMA_free_resources() via bi.close())
-			int32_t unregistered = SNI_unregisterResource((void *)res->data,
-			                                              (SNI_closeFunction) & _free_registered_buffered_image);
-			assert(SNI_OK == unregistered);
-			// cppcheck-suppress [misra-c2012-11.5] cast the resource in a vector_buffered_image_t
-			_bvi_clear_blocks((vector_buffered_image_t *)res->data);
+			// nothing to do: the close of the MicroUI BufferedImage owns and frees the blocks
 			break;
 		}
 #endif // #if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
@@ -2967,24 +3087,22 @@ void Java_ej_microvg_VectorGraphicsNatives_closeImage(MICROVG_Image *res) {
 // TestResource functions
 // -----------------------------------------------------------------------------
 
+// The Core Engine finds this SNI native by its name: no header declares it.
+jlong Java_com_microej_microvg_test_TestResource_getSNICloseFunctionForFilteredImage(void);
+
 jlong Java_com_microej_microvg_test_TestResource_getSNICloseFunctionForFilteredImage(void) {
-	return (jlong) & _free_registered_image_in_heap;
+	return (jlong)(uintptr_t)&_free_registered_image_in_heap;
 }
+
+// The Core Engine finds this SNI native by its name: no header declares it.
+jlong Java_com_microej_microvg_test_TestResource_getSNICloseFunctionForExternalImage(void);
 
 jlong Java_com_microej_microvg_test_TestResource_getSNICloseFunctionForExternalImage(void) {
-#if VG_FEATURE_RAW_EXTERNAL
-	return (jlong) & _free_registered_image_in_heap;
+#if defined VG_FEATURE_EXTERNAL_RESOURCES && (VG_FEATURE_EXTERNAL_RESOURCES == 1)
+	return (jlong)(uintptr_t)&_free_registered_image_in_heap;
 #else
 	return (jlong) - 1; // no meaning
-#endif // VG_FEATURE_RAW_EXTERNAL
-}
-
-jlong Java_com_microej_microvg_test_TestResource_getSNICloseFunctionForBufferedVectorImage(void) {
-#if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
-	return (jlong) & _free_registered_buffered_image;
-#else
-	return (jlong) - 1; // no meaning
-#endif // #if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
+#endif // VG_FEATURE_EXTERNAL_RESOURCES
 }
 
 // -----------------------------------------------------------------------------

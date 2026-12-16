@@ -9,13 +9,14 @@
  * @file
  * @brief MicroVG library low level API over VGLite.
  * @author MicroEJ Developer Team
- * @version 10.0.3
+ * @version 10.1.0
  */
 
 // -----------------------------------------------------------------------------
 // Includes
 // -----------------------------------------------------------------------------
 
+#include <math.h>
 #include <string.h>
 
 #include <LLVG_GRADIENT_impl.h>
@@ -40,6 +41,8 @@
 // -----------------------------------------------------------------------------
 
 #define MICROVG_GRADIENT_HEADER_SIZE (sizeof(MICROVG_GRADIENT_HEADER_t) / sizeof(uint32_t))
+#define MICROVG_GRADIENT_MIN_STOPS (2)
+#define MICROVG_GRADIENT_WORDS_PER_STOP (2u)
 
 // -----------------------------------------------------------------------------
 // LLVG_GRADIENT_impl.h functions
@@ -50,10 +53,12 @@ jint LLVG_GRADIENT_IMPL_initializeGradient(jint *jgradient, jint length, const j
                                            const jfloat *positions, jfloat xStart, jfloat yStart, jfloat xEnd,
                                            jfloat yEnd) {
 	jint ret;
+	// cppcheck-suppress [misra-c2012-11.3] a MicroVG gradient starts with its header
 	MICROVG_GRADIENT_HEADER_t *gradient = (MICROVG_GRADIENT_HEADER_t *)jgradient;
-	uint32_t expectedLength = MICROVG_GRADIENT_HEADER_SIZE + (MAX(count, 2) * 2 /* colors and positions */);
+	uint32_t expectedLength = MICROVG_GRADIENT_HEADER_SIZE +
+	                          ((uint32_t)MAX(count, MICROVG_GRADIENT_MIN_STOPS) * MICROVG_GRADIENT_WORDS_PER_STOP);
 
-	if (length >= expectedLength) {
+	if ((uint32_t)length >= expectedLength) {
 		// fill header
 		float angle = RAD_TO_DEG(atan2f(yEnd - yStart, xEnd - xStart));
 		float l = sqrtf(powf(xEnd - xStart, 2) + powf(yEnd - yStart, 2));
@@ -67,7 +72,8 @@ jint LLVG_GRADIENT_IMPL_initializeGradient(jint *jgradient, jint length, const j
 		gradient->colors_offset = MICROVG_GRADIENT_HEADER_SIZE;
 		gradient->positions_offset = MICROVG_GRADIENT_HEADER_SIZE + gradient->count;
 
-		jint *colors_addr = &((jint *)gradient)[gradient->colors_offset];
+		jint *colors_addr = &jgradient[gradient->colors_offset];
+		// cppcheck-suppress [misra-c2012-11.3] the positions of a gradient follow its header as 32-bit words
 		uint32_t *positions_addr = &((uint32_t *)gradient)[gradient->positions_offset];
 
 		if (count < 2) {
@@ -80,11 +86,12 @@ jint LLVG_GRADIENT_IMPL_initializeGradient(jint *jgradient, jint length, const j
 			positions_addr[1] = (VGLITE_GRADIENT_SIZE - 1u);
 		} else {
 			// fill colors
-			(void)memcpy(colors_addr, colors, count * sizeof(jint));
+			(void)memcpy(colors_addr, colors, (size_t)count * sizeof(jint));
 
 			// fill positions
 			for (uint32_t p = 0; p < gradient->count; p++) {
-				positions_addr[p] = (positions[p] * (VGLITE_GRADIENT_SIZE - 1u));
+				float position = positions[p] * ((float)VGLITE_GRADIENT_SIZE - 1.0f);
+				positions_addr[p] = (uint32_t)position;
 			}
 		}
 

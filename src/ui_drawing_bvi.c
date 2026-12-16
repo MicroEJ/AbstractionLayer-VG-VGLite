@@ -3,6 +3,8 @@
  *
  * Copyright 2023-2026 MicroEJ Corp.
  * Use of this source code is governed by a BSD-style license that can be found with this software.
+ *
+ * Build: 7E4D1F7C
  */
 
 /*
@@ -18,9 +20,13 @@
  * drawing function is specified by ui_drawing_bvi.c to target BufferedVectorImage buffer.
  *
  * @author MicroEJ Developer Team
- * @version 10.0.3
+ * @version 10.1.0
  * @see ui_drawing_vglite.c
  */
+
+// MISRA C:2012 rule 8.6 deviation: this file overrides weak default implementations of another Abstraction Layer
+// with strong definitions. The linker keeps the strong definition, and it refuses two strong definitions.
+// cppcheck-suppress-file [misra-c2012-8.6] strong override of a weak default implementation
 
 #include "vg_configuration.h"
 #if defined VG_FEATURE_BUFFERED_VECTOR_IMAGE && (VG_FEATURE_BUFFERED_VECTOR_IMAGE == 1)
@@ -42,13 +48,16 @@
 // Private functions
 // --------------------------------------------------------------------------------
 
+// cppcheck-suppress-begin [constParameterCallback] the signature is the one of UI_DRAWING_VGLITE_PROCESS_draw_path_t
 static DRAWING_Status _add_path(MICROUI_GraphicsContext *gc, vg_lite_path_t *path, vg_lite_fill_t fill_rule,
                                 vg_lite_matrix_t *matrix, vg_lite_blend_t blend, vg_lite_color_t color) {
+	// cppcheck-suppress-end [constParameterCallback]
 	jint err = VG_BVI_VGLITE_add_draw_path(MAP_BVI_ON_GC(gc), path, fill_rule, matrix, blend, color);
 	VG_VGLITE_HELPER_handle_error(gc, err);
 	return DRAWING_DONE;
 }
 
+// cppcheck-suppress [constParameterCallback] the signature is the one of UI_DRAWING_VGLITE_PROCESS_clear_t
 static DRAWING_Status _add_clear(MICROUI_GraphicsContext *gc, vg_lite_rectangle_t *rect, vg_lite_color_t color) {
 	// Compute the rectangle shape path
 	vg_lite_path_t shape_vg_path;

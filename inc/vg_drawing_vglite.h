@@ -3,7 +3,7 @@
  * Use of this source code is governed by a BSD-style license that can be found with this software.
  */
 
-#if !defined VG_DRAWING_VGLITE_H
+#ifndef VG_DRAWING_VGLITE_H
 #define VG_DRAWING_VGLITE_H
 #ifdef __cplusplus
 extern "C" {
@@ -15,7 +15,7 @@ extern "C" {
  * These are implementations over VGLite and the destination buffer format is the
  * format specified in the VEE port.
  * @author MicroEJ Developer Team
- * @version 10.0.3
+ * @version 10.1.0
  * @see ui_drawing_vglite.h
  */
 
@@ -153,55 +153,58 @@ jint VG_DRAWING_VGLITE_draw_image(VG_DRAWING_VGLITE_draw_image_element_t drawer,
 // (the function names differ according to the available number of destination formats)
 // --------------------------------------------------------------------------------
 
+// cppcheck-suppress-begin [misra-c2012-17.3] with one destination format, these functions redeclare those of
+// vg_drawing.h
 /*
  * @brief Implementation of drawPath over VGLite. See vg_drawing.h
  */
-DRAWING_Status VG_DRAWING_VGLITE_drawPath(MICROUI_GraphicsContext *gc, const jbyte *path, const jfloat *matrix,
+DRAWING_Status VG_DRAWING_VGLITE_drawPath(MICROUI_GraphicsContext *gc, jbyte *path, jfloat *matrix,
                                           jint fillRule, jint blend, jint color);
 
 /*
  * @brief Implementation of drawGradient over VGLite. See vg_drawing.h
  */
-DRAWING_Status VG_DRAWING_VGLITE_drawGradient(MICROUI_GraphicsContext *gc, const jbyte *path, const jfloat *matrix,
-                                              jint fillRule, jint alpha, jint blend, const jint *gradient,
-                                              const jfloat *gradientMatrix);
+DRAWING_Status VG_DRAWING_VGLITE_drawGradient(MICROUI_GraphicsContext *gc, jbyte *path, jfloat *matrix,
+                                              jint fillRule, jint alpha, jint blend, jint *gradient,
+                                              jfloat *gradientMatrix);
 
 /*
  * @brief Implementation of drawString over VGLite. See vg_drawing.h
  */
-DRAWING_Status VG_DRAWING_VGLITE_drawString(MICROUI_GraphicsContext *gc, const jchar *text, jint length,
-                                            jint faceHandle, jfloat size, const jfloat *matrix, jint alpha, jint blend,
+DRAWING_Status VG_DRAWING_VGLITE_drawString(MICROUI_GraphicsContext *gc, jchar *text, jint length,
+                                            jint faceHandle, jfloat size, jfloat *matrix, jint alpha, jint blend,
                                             jfloat letterSpacing);
 
 /*
  * @brief Implementation of drawStringGradient over VGLite. See vg_drawing.h
  */
-DRAWING_Status VG_DRAWING_VGLITE_drawStringGradient(MICROUI_GraphicsContext *gc, const jchar *text, jint length,
-                                                    jint faceHandle, jfloat size, const jfloat *matrix, jint alpha,
-                                                    jint blend, jfloat letterSpacing, const jint *gradientData,
-                                                    const jfloat *gradientMatrix);
+DRAWING_Status VG_DRAWING_VGLITE_drawStringGradient(MICROUI_GraphicsContext *gc, jchar *text, jint length,
+                                                    jint faceHandle, jfloat size, jfloat *matrix, jint alpha,
+                                                    jint blend, jfloat letterSpacing, jint *gradientData,
+                                                    jfloat *gradientMatrix);
 
 /*
  * @brief Implementation of drawStringOnCircle over VGLite. See vg_drawing.h
  */
-DRAWING_Status VG_DRAWING_VGLITE_drawStringOnCircle(MICROUI_GraphicsContext *gc, const jchar *text, jint length,
-                                                    jint faceHandle, jfloat size, const jfloat *matrix, jint alpha,
+DRAWING_Status VG_DRAWING_VGLITE_drawStringOnCircle(MICROUI_GraphicsContext *gc, jchar *text, jint length,
+                                                    jint faceHandle, jfloat size, jfloat *matrix, jint alpha,
                                                     jint blend, jfloat letterSpacing, jfloat radius, jint direction);
 
 /*
  * @brief Implementation of drawStringOnCircleGradient over VGLite. See vg_drawing.h
  */
-DRAWING_Status VG_DRAWING_VGLITE_drawStringOnCircleGradient(MICROUI_GraphicsContext *gc, const jchar *text, jint length,
-                                                            jint faceHandle, jfloat size, const jfloat *matrix,
+DRAWING_Status VG_DRAWING_VGLITE_drawStringOnCircleGradient(MICROUI_GraphicsContext *gc, jchar *text, jint length,
+                                                            jint faceHandle, jfloat size, jfloat *matrix,
                                                             jint alpha, jint blend, jfloat letterSpacing, jfloat radius,
-                                                            jint direction, const jint *gradientData,
-                                                            const jfloat *gradientMatrix);
+                                                            jint direction, jint *gradientData,
+                                                            jfloat *gradientMatrix);
 
 /*
  * @brief Implementation of drawImage over VGLite. See vg_drawing.h
  */
-DRAWING_Status VG_DRAWING_VGLITE_drawImage(MICROUI_GraphicsContext *gc, const void *image, const jfloat *matrix,
+DRAWING_Status VG_DRAWING_VGLITE_drawImage(MICROUI_GraphicsContext *gc, void *image, jfloat *matrix,
                                            jint alpha, jlong elapsed, const float color_matrix[], jint *errno);
+// cppcheck-suppress-end [misra-c2012-17.3]
 
 // --------------------------------------------------------------------------------
 // EOF

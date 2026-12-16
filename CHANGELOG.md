@@ -5,6 +5,41 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+For the changes of each VG Pack release and how to upgrade, read the [VG Pack changelog](https://docs.microej.com/en/latest/VEEPortingGuide/vgChangeLog.html) and the [VG Pack migration guide](https://docs.microej.com/en/latest/VEEPortingGuide/vgMigrationGuide.html).
+
+## [10.1.0] - 2026-12-16
+
+### Added
+
+- Add `vg_vglite_version.h`, which gives the version of this Abstraction Layer and the versions of the Abstraction Layers it requires.
+- Log the unknown VGLite errors with their code.
+
+### Changed
+
+- Require the MicroVG Abstraction Layer 8.1.0 and the MicroUI over VGLite Abstraction Layer 11.1.0.
+- Stop the build when the version of one of these Abstraction Layers is not supported (see `vg_vglite_version.h`).
+- Load the external vector images only when `VG_FEATURE_EXTERNAL_RESOURCES` of the MicroVG Abstraction Layer is `1`.
+  Migration: the build stops on the old define `VG_FEATURE_RAW_EXTERNAL`, see the VG Pack migration guide.
+- Stop the build when `VG_FEATURE_PATH` of the MicroVG Abstraction Layer is `VG_FEATURE_PATH_NONE`.
+- Stop using `vg_lite_get_scissor()`, which the VGLite patch adds.
+- Move the sources to `inc/` and `src/`.
+- Replace `VG_LOG_LEVEL` with `VG_VGLITE_LOG_LEVEL` to set the log level of this Abstraction Layer (2, warning, by default).
+- Change the prefix of the logs from `MICROVG` to `microvg_vglite`.
+- Refuse an external vector image read in place when its resource fails to close.
+- Stop a debug build on an unexpected VGLite error.
+
+### Fixed
+
+- Draw each path of a `BufferedVectorImage` with the blend mode it was recorded with, instead of `SRC_OVER`.
+- Fix the colors of a `BufferedVectorImage` that mixes blend modes, on a GPU that premultiplies the colors.
+- Fix the colors drawn into an image with an alpha channel, on a GPU that premultiplies the colors.
+- Fix the drawing of a gradient recorded in a `BufferedVectorImage` after a recording that failed for lack of memory.
+- Fix the infinite wait for the GPU when `vg_lite_flush()` fails: the drawing now reports an error.
+- Fix the build of a BSP with one destination format.
+- Fix the debug allocator (`DEBUG_ALLOCATOR`), which wrote at address `NULL` when the heap was full.
+- Fix the warnings of GCC and IAR, and the build with `-std=c99 -pedantic`.
+- Fix deviations to MISRA C:2012.
+
 ## [10.0.3] - 2026-10-06
 
 ### Changed

@@ -11,30 +11,26 @@ The badge above gives the oldest MicroEJ Architecture it supports, not the lates
 
 # Usage
 
-1. Add the sources of this Abstraction Layer to the BSP of the VEE Port, in either of these two ways:
+1. Add the [GitHub repository](https://github.com/MicroEJ/AbstractionLayer-VG-VGLite) to the BSP of the VEE Port as a git submodule, at the tag of the version the VEE Port needs.
+   The VEE Port chooses the directory of the submodule, and either of these two layouts works.
+   A flat directory sits beside the other components of the BSP:
 
-   - From the MicroEJ repository: install the `.cco` archive of the version the VEE Port needs, as the [installation guide](https://docs.microej.com/en/latest/VEEPortingGuide/appendix/cmodules.html) describes.
-     The headers land in `bsp/vee/port/vg_vglite/inc` and the sources in `bsp/vee/port/vg_vglite/src`.
-   - From GitHub: add the [GitHub repository](https://github.com/MicroEJ/AbstractionLayer-VG-VGLite) to the BSP of the VEE Port as a git submodule, at the tag of the version the VEE Port needs.
-     The VEE Port chooses the folder of the submodule, and either of these two layouts works.
-     A flat folder sits beside the other components of the BSP:
+   ```sh
+   git submodule add https://github.com/MicroEJ/AbstractionLayer-VG-VGLite.git bsp/vee/port/vg_vglite
+   git -C bsp/vee/port/vg_vglite checkout <version>
+   ```
 
-     ```sh
-     git submodule add https://github.com/MicroEJ/AbstractionLayer-VG-VGLite.git bsp/vee/port/vg_vglite
-     git -C bsp/vee/port/vg_vglite checkout <version>
-     ```
+   A directory grouped by domain sits under the directory of the other components of the same domain:
 
-     A folder grouped by domain sits under the folder of the other components of the same domain:
+   ```sh
+   git submodule add https://github.com/MicroEJ/AbstractionLayer-VG-VGLite.git bsp/vee/port/vg/VG-VGLite
+   git -C bsp/vee/port/vg/VG-VGLite checkout <version>
+   ```
 
-     ```sh
-     git submodule add https://github.com/MicroEJ/AbstractionLayer-VG-VGLite.git bsp/vee/port/vg/VG-VGLite
-     git -C bsp/vee/port/vg/VG-VGLite checkout <version>
-     ```
+   The headers then sit in `<folder>/inc` and the sources in `<folder>/src`, where `<folder>` is the directory of the submodule.
+   A copy of these sources in the VEE Port repository works as well.
 
-     The headers then sit in `<folder>/src/main/c/inc` and the sources in `<folder>/src/main/c/src`, where `<folder>` is the folder of the submodule.
-     A copy of these sources in the VEE Port repository works as well.
-
-   Then add the folder of the headers to the include paths of the BSP project, and the files of the folder of the sources to its sources.
+   Then add the directory of the headers to the include paths of the BSP project, and the files of the directory of the sources to its sources.
 
 2. When the VEE Port moves to another version of this Abstraction Layer, follow the [MicroVG migration guide](https://docs.microej.com/en/latest/VEEPortingGuide/vgMigrationGuide.html).
 
@@ -47,6 +43,7 @@ None.
 This Abstraction Layer is tested on the following boards:
 
 - MIMXRT595-EVK, with the VGLite library 3.0.15_rev7.
+- MIMXRT1170-EVKB, with the VGLite library 3.0.15_rev7.
 
 # MISRA Compliance
 
@@ -59,7 +56,6 @@ Here is the list of deviations from the MISRA standard:
 | Rule 2.3   | Advisory  | A type can be defined at API level and not used by the application.                                                                                             |
 | Rule 2.4   | Advisory  | A tag can be defined at API level and not used by the application.                                                                                              |
 | Rule 2.5   | Advisory  | A macro can be defined at API level and not used by the application.                                                                                            |
-| Rule 2.7   | Advisory  | Wrong detection: the parameter is unused only when `VG_FEATURE_RAW_EXTERNAL` is set.                                                                            |
 | Rule 5.9   | Advisory  | The same static function name can be used in several C files.                                                                                                   |
 | Rule 8.4   | Required  | The compatible declarations are the VG Pack's functions.                                                                                                        |
 | Rule 8.7   | Advisory  | The LLAPI functions require external linkage, but cppcheck cannot detect their invocation by the Pack.                                                          |
@@ -98,4 +94,5 @@ None.
 
 ---
 _Copyright 2021-2026 MicroEJ Corp._\
-_Use of this source code is governed by a BSD-style license that can be found with this software._
+_Use of this source code is governed by a BSD-style license that can be found with this software._\
+_Build: 7E4D1F7C_

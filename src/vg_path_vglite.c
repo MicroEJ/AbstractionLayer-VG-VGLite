@@ -3,6 +3,8 @@
  *
  * Copyright 2021-2026 MicroEJ Corp.
  * Use of this source code is governed by a BSD-style license that can be found with this software.
+ *
+ * Build: 7E4D1F7C
  */
 
 /**
@@ -10,7 +12,7 @@
  * @brief Implementation of vg_path.h functions
  *
  * @author MicroEJ Developer Team
- * @version 10.0.3
+ * @version 10.1.0
  */
 
 // -----------------------------------------------------------------------------
@@ -27,19 +29,9 @@
 // Defines
 // -----------------------------------------------------------------------------
 
-#ifndef VG_FEATURE_PATH
-#error "This implementation is only compatible when VG_FEATURE_PATH is set"
+#if !defined VG_FEATURE_PATH || (defined VG_FEATURE_PATH_NONE && (VG_FEATURE_PATH == VG_FEATURE_PATH_NONE))
+#error "This implementation is only compatible when VG_FEATURE_PATH is not VG_FEATURE_PATH_NONE"
 #endif
-
-/*
- * @brief Specific error code when VGLite library throws an error.
- */
-#define RET_ERROR_VGLITE -1
-
-/*
- * @brief Specific error code when gradient data is invalid.
- */
-#define RET_ERROR_GRADIENT -2
 
 // -----------------------------------------------------------------------------
 // vg_path.h functions
